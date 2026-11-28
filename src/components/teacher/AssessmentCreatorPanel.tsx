@@ -218,17 +218,34 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
         throw new Error(data.error || 'Could not generate diagnostic distractors.');
       }
 
+      // Server returns { options, explanation, learningObjective } where options[] contains
+      // the correct answer plus generated distractors. Keep the professor's own correct option
+      // and use only the server's non-correct options as distractors.
+      const serverOptions: AnswerOption[] = Array.isArray(data?.options)
+        ? (data.options as AnswerOption[])
+        : [];
+      const serverDistractors = serverOptions.filter((o) => o && !o.isCorrect);
+      if (serverDistractors.length === 0) {
+        throw new Error('Gemini did not return any distractors. Please try again.');
+      }
+
       const generatedOptions: AnswerOption[] = [
         {
           ...correctOption,
+          id: 'opt-a', // avoid id collision with re-id'd distractors (opt-b, opt-c, ...)
           isCorrect: true,
           diagnosticStatus: 'correct',
           misconceptionId: null,
         },
-        ...(data.distractors as AnswerOption[]).map((d, idx) => ({
-          ...d,
+        ...serverDistractors.map((d, idx): AnswerOption => ({
           id: `opt-${String.fromCharCode(98 + idx)}`,
+          text: String(d.text ?? ''),
           isCorrect: false,
+          diagnosticStatus: d.diagnosticStatus === 'diagnostic' ? 'diagnostic' : 'non_diagnostic',
+          misconceptionId: d.diagnosticStatus === 'diagnostic' ? d.misconceptionId ?? null : null,
+          reasoningPathway: String(d.reasoningPathway ?? ''),
+          diagnosticRelevance: d.diagnosticRelevance ?? 'none',
+          suggestedIntervention: String(d.suggestedIntervention ?? ''),
         })),
       ];
       setOptions(generatedOptions);

@@ -42,7 +42,7 @@ import {
   DEMO_PROFESSOR_EMAIL,
   DEMO_STUDENT_PASSWORD,
   MGT440_INSTITUTION_ID,
-} from '../src/data/mgt440Demo';
+} from './demo/mgt440Demo';
 
 const ALLOWED_DOC_MIMES = new Set([
   'application/pdf',

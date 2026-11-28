@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import type { Response as ExpressResponse } from 'express';
 import {
   BUILTIN_QUESTIONS,
@@ -30,7 +32,23 @@ import type {
 } from '../src/types/domain';
 
 // Session token signing key: read from process.env with cryptographically secure in-memory fallback
-const SIGNING_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+// Session signing key: SESSION_SECRET env var, else a key persisted under ./data so restarts keep users signed in.
+function loadSigningSecret(): string {
+  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET must be set in production.');
+  }
+  const p = path.resolve(process.cwd(), 'data', 'session-secret.key');
+  try {
+    return fs.readFileSync(p, 'utf8').trim();
+  } catch {
+    const s = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, s, { encoding: 'utf8', mode: 0o600 });
+    return s;
+  }
+}
+const SIGNING_SECRET = loadSigningSecret();
 
 export interface SignedTokenPayload {
   role: 'student' | 'demo_teacher';
@@ -402,7 +420,7 @@ export function createDemoSessionForPreset(ownerId: string, presetId?: string): 
 }
 
 // Seed a persistent quick-join demo classroom on server start so `DEMO26` is always joinable for instant testing
-const INITIAL_DEMO_OWNER = 'demo-educator-default';
+const INITIAL_DEMO_OWNER = 'prof-demo-uls'; // DEMO_PROFESSOR_UID: the credentialed demo professor runs DEMO26
 export function ensureDefaultDemoSession(): void {
   if (sessionIdByCode.has('DEMO26')) return;
   createSessionRecord({

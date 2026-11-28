@@ -1,4 +1,5 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { ApiError, GoogleGenAI, Type } from '@google/genai';
+import { z } from 'zod';
 import {
   normalizeMisconceptionId,
   validateDiagnosticQuestion,
@@ -14,7 +15,93 @@ import type {
   RiasecScores,
 } from '../src/types/domain';
 
-const DEFAULT_MODEL = process.env.GEMINI_MODEL || 'gemini-4-hydrogen';
+/** CL-18: documented default model; override with GEMINI_MODEL. */
+export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
+
+/** Error raised when Gemini output fails runtime schema validation (never retried). */
+export class AiResponseValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AiResponseValidationError';
+  }
+}
+
+/** Marks an error as transient so the retry loop may retry it (e.g. empty response). */
+export class TransientAiError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TransientAiError';
+  }
+}
+
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'EPIPE',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+/**
+ * CL-33: only transient failures are retried — HTTP 408/429, HTTP 5xx, timeouts/aborts and
+ * network errors. Other 4xx (bad request, invalid model, auth) and validation errors are not.
+ */
+export function isTransientGeminiError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== 'object' || depth > 3) return false;
+  if (err instanceof AiResponseValidationError) return false;
+  if (err instanceof TransientAiError) return true;
+  const e = err as { name?: string; message?: string; status?: unknown; code?: unknown; cause?: unknown };
+  const status =
+    err instanceof ApiError ? err.status : typeof e.status === 'number' ? e.status : undefined;
+  if (typeof status === 'number') {
+    return status === 408 || status === 429 || status >= 500;
+  }
+  if (e.name === 'AbortError' || e.name === 'TimeoutError') return true;
+  if (typeof e.code === 'string' && TRANSIENT_NETWORK_CODES.has(e.code)) return true;
+  const msg = String(e.message ?? '').toLowerCase();
+  if (/\b(aborted|timed out|timeout|fetch failed|network error|socket hang up)\b/.test(msg)) return true;
+  if (e.cause && e.cause !== err) return isTransientGeminiError(e.cause, depth + 1);
+  return false;
+}
+
+/** CL-33: parse model JSON and validate it against a zod schema; throws a clear error on failure. */
+export function parseAiJson<S extends z.ZodType>(text: string, schema: S): z.output<S> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new AiResponseValidationError('AI returned an invalid response: output was not valid JSON.');
+  }
+  const parsed = schema.safeParse(json);
+  if (!parsed.success) {
+    const detail = parsed.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('; ');
+    throw new AiResponseValidationError(`AI returned an invalid response: ${detail}`);
+  }
+  return parsed.data;
+}
+
+/** Lenient string: tolerates missing/null values (coerced to ''). */
+export const zLooseString = z
+  .string()
+  .nullish()
+  .transform((v) => v ?? '');
+/** Lenient string array: tolerates missing/null (coerced to []). */
+export const zLooseStringArray = z
+  .array(z.string())
+  .nullish()
+  .transform((v) => v ?? []);
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -33,14 +120,15 @@ function getClient(): GoogleGenAI {
   });
 }
 
-async function callStructuredJson<T>(params: {
+async function callStructuredJson<S extends z.ZodType>(params: {
   systemInstruction: string;
   prompt: string;
   schema: Record<string, unknown>;
+  validator: S;
   maxRetries?: number;
   timeoutMs?: number;
-}): Promise<T> {
-  const { systemInstruction, prompt, schema, maxRetries = 2, timeoutMs = 28000 } = params;
+}): Promise<z.output<S>> {
+  const { systemInstruction, prompt, schema, validator, maxRetries = 2, timeoutMs = 28000 } = params;
   const ai = getClient();
 
   let lastError: unknown = null;
@@ -61,12 +149,13 @@ async function callStructuredJson<T>(params: {
       clearTimeout(timer);
       const text = (response.text ?? '').trim();
       if (!text) {
-        throw new Error('Empty response received from Gemini.');
+        throw new TransientAiError('Empty response received from Gemini.');
       }
-      return JSON.parse(text) as T;
+      return parseAiJson(text, validator);
     } catch (err) {
       clearTimeout(timer);
       lastError = err;
+      if (!isTransientGeminiError(err)) break;
       if (attempt < maxRetries) {
         await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
       }
@@ -130,6 +219,26 @@ const QUESTION_SCHEMA = {
   required: ['learningObjective', 'text', 'explanation', 'options'],
 };
 
+/** zod mirror of OPTION_SCHEMA (core fields required; descriptive fields lenient). */
+const OptionZ = z.looseObject({
+  text: z.string(),
+  isCorrect: z.boolean(),
+  diagnosticStatus: zLooseString,
+  misconceptionId: zLooseString,
+  reasoningPathway: zLooseString,
+  diagnosticRelevance: zLooseString,
+  suggestedIntervention: zLooseString,
+});
+type RawOption = z.output<typeof OptionZ>;
+
+/** zod mirror of QUESTION_SCHEMA. */
+const QuestionZ = z.looseObject({
+  learningObjective: zLooseString,
+  text: z.string().min(1),
+  explanation: zLooseString,
+  options: z.array(OptionZ).min(2),
+});
+
 function sanitizeGeneratedOptions(
   rawOptions: Array<{
     text: string;
@@ -142,11 +251,20 @@ function sanitizeGeneratedOptions(
   }>
 ): { options: AnswerOption[]; correctOptionId: string; targetedMisconceptionIds: string[] } {
   const letters = ['opt-a', 'opt-b', 'opt-c', 'opt-d', 'opt-e', 'opt-f'];
-  let foundCorrect = false;
-  const options: AnswerOption[] = rawOptions.slice(0, 4).map((o, idx) => {
+  const kept = rawOptions.slice(0, 4);
+  // No silent coercion: the model must mark exactly one option correct.
+  const correctCount = kept.filter((o) => o.isCorrect === true).length;
+  if (correctCount === 0) {
+    throw new Error('AI returned a question with no option marked correct; please regenerate.');
+  }
+  if (correctCount > 1) {
+    throw new Error(
+      `AI returned a question with ${correctCount} options marked correct; exactly one is required. Please regenerate.`
+    );
+  }
+  const options: AnswerOption[] = kept.map((o, idx) => {
     const id = letters[idx] ?? `opt-${idx + 1}`;
-    const isCorrect = Boolean(o.isCorrect) && !foundCorrect;
-    if (isCorrect) foundCorrect = true;
+    const isCorrect = o.isCorrect === true;
 
     const normMid = isCorrect ? null : normalizeMisconceptionId(o.misconceptionId);
     const diagnosticStatus = isCorrect
@@ -175,14 +293,7 @@ function sanitizeGeneratedOptions(
     };
   });
 
-  if (!foundCorrect && options.length > 0) {
-    options[0].isCorrect = true;
-    options[0].diagnosticStatus = 'correct';
-    options[0].misconceptionId = null;
-    options[0].diagnosticRelevance = 'none';
-  }
-
-  const correctOptionId = options.find((o) => o.isCorrect)?.id ?? options[0]?.id ?? 'opt-a';
+  const correctOptionId = options.find((o) => o.isCorrect)!.id;
   const targetedMisconceptionIds = Array.from(
     new Set(
       options
@@ -222,21 +333,14 @@ Correct Answer: ${input.correctAnswer}
 
 Generate 3 plausible incorrect distractors, a concise explanation of the correct answer, and a crisp learning objective.`;
 
-  const data = await callStructuredJson<{
-    learningObjective: string;
-    explanation: string;
-    distractors: Array<{
-      text: string;
-      isCorrect: boolean;
-      diagnosticStatus: string;
-      misconceptionId: string;
-      reasoningPathway: string;
-      diagnosticRelevance: string;
-      suggestedIntervention: string;
-    }>;
-  }>({
+  const data = await callStructuredJson({
     systemInstruction,
     prompt,
+    validator: z.looseObject({
+      learningObjective: zLooseString,
+      explanation: zLooseString,
+      distractors: z.array(OptionZ).min(1),
+    }),
     schema: {
       type: Type.OBJECT,
       properties: {
@@ -262,7 +366,7 @@ Generate 3 plausible incorrect distractors, a concise explanation of the correct
       diagnosticRelevance: 'none',
       suggestedIntervention: '',
     },
-    ...data.distractors.slice(0, 3).map((d) => ({ ...d, isCorrect: false })),
+    ...data.distractors.slice(0, 3).map((d: RawOption) => ({ ...d, isCorrect: false })),
   ];
 
   const { options } = sanitizeGeneratedOptions(combined);
@@ -312,24 +416,10 @@ ${(input.teachingMaterial || '').slice(0, 2500)}
 
 Generate ${safeCount} high-quality diagnostic multiple-choice questions.`;
 
-  const result = await callStructuredJson<{
-    questions: Array<{
-      learningObjective: string;
-      text: string;
-      explanation: string;
-      options: Array<{
-        text: string;
-        isCorrect: boolean;
-        diagnosticStatus: string;
-        misconceptionId: string;
-        reasoningPathway: string;
-        diagnosticRelevance: string;
-        suggestedIntervention: string;
-      }>;
-    }>;
-  }>({
+  const result = await callStructuredJson({
     systemInstruction,
     prompt,
+    validator: z.looseObject({ questions: z.array(QuestionZ) }),
     schema: {
       type: Type.OBJECT,
       properties: {
@@ -345,11 +435,17 @@ Generate ${safeCount} high-quality diagnostic multiple-choice questions.`;
   const now = new Date().toISOString();
   const built: DiagnosticQuestion[] = [];
 
-  for (let i = 0; i < (result.questions ?? []).length; i++) {
+  const rejectionReasons: string[] = [];
+  for (let i = 0; i < result.questions.length; i++) {
     const raw = result.questions[i];
-    const { options, correctOptionId, targetedMisconceptionIds } = sanitizeGeneratedOptions(
-      raw.options ?? []
-    );
+    let sanitized: ReturnType<typeof sanitizeGeneratedOptions>;
+    try {
+      sanitized = sanitizeGeneratedOptions(raw.options);
+    } catch (err) {
+      rejectionReasons.push(err instanceof Error ? err.message : String(err));
+      continue;
+    }
+    const { options, correctOptionId, targetedMisconceptionIds } = sanitized;
     const q: DiagnosticQuestion = {
       id: `q-ai-${Date.now()}-${i + 1}`,
       version: 1,
@@ -379,7 +475,9 @@ Generate ${safeCount} high-quality diagnostic multiple-choice questions.`;
 
   if (built.length === 0) {
     throw new Error(
-      'Generated questions did not pass deterministic validation. Please try refining the prompt or create a question manually.'
+      `Generated questions did not pass deterministic validation. Please try refining the prompt or create a question manually.${
+        rejectionReasons.length ? ` (${rejectionReasons[0]})` : ''
+      }`
     );
   }
 
@@ -419,25 +517,13 @@ ${input.existingQuestionTexts.map((t, idx) => `${idx + 1}. ${t}`).join('\n')}
 
 Return a concise teachingNote and one fresh verificationQuestion.`;
 
-  const data = await callStructuredJson<{
-    teachingNote: string;
-    verificationQuestion: {
-      learningObjective: string;
-      text: string;
-      explanation: string;
-      options: Array<{
-        text: string;
-        isCorrect: boolean;
-        diagnosticStatus: string;
-        misconceptionId: string;
-        reasoningPathway: string;
-        diagnosticRelevance: string;
-        suggestedIntervention: string;
-      }>;
-    };
-  }>({
+  const data = await callStructuredJson({
     systemInstruction,
     prompt,
+    validator: z.looseObject({
+      teachingNote: z.string(),
+      verificationQuestion: QuestionZ,
+    }),
     schema: {
       type: Type.OBJECT,
       properties: {
@@ -449,11 +535,14 @@ Return a concise teachingNote and one fresh verificationQuestion.`;
   });
 
   const { options, correctOptionId, targetedMisconceptionIds } = sanitizeGeneratedOptions(
-    data.verificationQuestion.options ?? []
+    data.verificationQuestion.options
   );
   const normTarget = normalizeMisconceptionId(input.misconceptionId) ?? input.misconceptionId;
-  if (!targetedMisconceptionIds.includes(normTarget)) {
-    targetedMisconceptionIds.unshift(normTarget);
+  // CL-26: never claim a question tests a misconception that none of its options carries.
+  if (!options.some((o) => o.misconceptionId === normTarget)) {
+    throw new Error(
+      'Generated verification question does not test the targeted misconception; please regenerate.'
+    );
   }
 
   const now = new Date().toISOString();
@@ -520,9 +609,19 @@ ${JSON.stringify(input, null, 2)}
 
 Produce structured classroom instructional insights strictly grounded in these numbers.`;
 
-  return callStructuredJson<AiLearningInsight>({
+  return callStructuredJson({
     systemInstruction,
     prompt,
+    validator: z.looseObject({
+      observation: z.string(),
+      supportingEvidence: zLooseStringArray,
+      possibleInterpretation: zLooseString,
+      recommendedIntervention: zLooseString,
+      verificationStrategy: zLooseString,
+      priorityObjectives: zLooseStringArray,
+      suggestedExercises: zLooseStringArray,
+      evidenceSufficient: z.boolean(),
+    }),
     schema: {
       type: Type.OBJECT,
       properties: {
@@ -580,9 +679,22 @@ Optional Student Question: ${input.optionalStudentQuestion || 'How can I begin e
 
 Generate a practical, encouraging career exploration summary and action plan.`;
 
-  return callStructuredJson<AiCareerGuideResult>({
+  return callStructuredJson({
     systemInstruction,
     prompt,
+    validator: z.looseObject({
+      overview: z.string(),
+      interestActivityConnections: zLooseStringArray,
+      usefulSubjects: zLooseStringArray,
+      beginnerProjects: zLooseStringArray,
+      explorationActivities: zLooseStringArray,
+      counsellorQuestions: zLooseStringArray,
+      actionPlanSteps: z
+        .array(z.looseObject({ step: z.string(), detail: zLooseString }))
+        .nullish()
+        .transform((v) => v ?? []),
+      disclaimer: zLooseString,
+    }),
     schema: {
       type: Type.OBJECT,
       properties: {

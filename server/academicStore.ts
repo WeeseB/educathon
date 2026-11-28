@@ -10,7 +10,7 @@ import {
   DEMO_STUDENT_PASSWORD,
   MGT440_COURSE_ID,
   MGT440_INSTITUTION_ID,
-} from '../src/data/mgt440Demo';
+} from './demo/mgt440Demo';
 import { computeCourseAnalytics, roundDisplay, validateItemMappingAllocation } from '../src/lib/outcomeEngine';
 import type {
   AssessmentRubric,
@@ -72,7 +72,15 @@ interface AcademicStateFile {
   auditLogs: AuditLogEntry[];
 }
 
-const STATE_FILE_PATH = path.resolve(process.cwd(), '.conceptlens_academic_state.json');
+// Stored under ./data (denied by the dev server) or ACADEMIC_STATE_PATH (e.g. a mounted volume).
+const STATE_FILE_PATH = process.env.ACADEMIC_STATE_PATH
+  ? path.resolve(process.env.ACADEMIC_STATE_PATH)
+  : path.resolve(process.cwd(), 'data', 'academic-state.json');
+fs.mkdirSync(path.dirname(STATE_FILE_PATH), { recursive: true });
+const LEGACY_STATE_FILE_PATH = path.resolve(process.cwd(), '.conceptlens_academic_state.json');
+if (!fs.existsSync(STATE_FILE_PATH) && fs.existsSync(LEGACY_STATE_FILE_PATH)) {
+  fs.renameSync(LEGACY_STATE_FILE_PATH, STATE_FILE_PATH);
+}
 
 function hashPassword(password: string, saltHex?: string): StoredCredential {
   const salt = saltHex || crypto.randomBytes(16).toString('hex');
@@ -146,14 +154,25 @@ function loadOrInitializeState(): AcademicStateFile {
     if (fs.existsSync(STATE_FILE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE_PATH, 'utf8')) as AcademicStateFile;
       if (parsed && parsed.courses && parsed.courses[MGT440_COURSE_ID]) {
-        for (const uid of Object.keys(parsed.studentsByUserId || {})) {
-          ensureStudentCredential(uid);
+        for (const [uid, stu] of Object.entries(parsed.studentsByUserId || {})) {
+          // Only synthetic demo accounts use the demo password; real accounts stay locked until a reset flow exists.
+          ensureStudentCredential(
+            uid,
+            stu.isSyntheticDemo ? DEMO_STUDENT_PASSWORD : crypto.randomBytes(24).toString('hex')
+          );
         }
         return parsed;
       }
     }
-  } catch {
-    // Fall back cleanly to deterministic seed
+  } catch (err) {
+    // Never silently discard real data: keep the unreadable file for recovery.
+    const backup = `${STATE_FILE_PATH}.corrupt-${Date.now()}`;
+    try {
+      fs.renameSync(STATE_FILE_PATH, backup);
+    } catch {
+      /* ignore */
+    }
+    console.error(`Academic state file unreadable; preserved as ${backup}.`, err);
   }
   const fresh = createInitialState();
   persistState(fresh);
@@ -163,11 +182,10 @@ function loadOrInitializeState(): AcademicStateFile {
 const academicState: AcademicStateFile = loadOrInitializeState();
 
 function persistState(state: AcademicStateFile = academicState): void {
-  try {
-    fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8');
-  } catch (err) {
-    console.warn('Could not persist academic state file:', err);
-  }
+  // Atomic write (temp file + rename). Errors propagate so callers never report a false success.
+  const tmp = `${STATE_FILE_PATH}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(state), 'utf8');
+  fs.renameSync(tmp, STATE_FILE_PATH);
 }
 
 export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): AuditLogEntry {
@@ -196,7 +214,6 @@ export const demoUniversityIdentityProvider: IdentityProvider = {
       (s) => s.studentId === cleanSid && s.institutionId === cleanInst
     );
     if (!student) return null;
-    ensureStudentCredential(student.userId);
     const cred = studentCredentials.get(student.userId);
     if (!cred || !verifyPassword(password, cred)) return null;
     return {
@@ -235,11 +252,13 @@ export function issueDemoProfessorSession(): {
   displayName: string;
   email: string;
 } {
-  const token = signAppToken({ role: 'demo_teacher', sub: DEMO_PROFESSOR_UID }, 43200);
+  // One-click visitors get a READ-ONLY viewer identity for the shared demo course.
+  const viewerUid = `demo-viewer-${crypto.randomBytes(6).toString('hex')}`;
+  const token = signAppToken({ role: 'demo_teacher', sub: viewerUid }, 43200);
   return {
     token,
-    uid: DEMO_PROFESSOR_UID,
-    displayName: 'Dr. Samira Khoury (Demo Professor)',
+    uid: viewerUid,
+    displayName: 'Demo Visitor (read-only)',
     email: DEMO_PROFESSOR_EMAIL,
   };
 }
@@ -319,17 +338,13 @@ export function canProfessorAccessCourse(course: CourseRecord, professorUid: str
   if (course.ownerId === professorUid) return true;
   // Authenticated professors can also view/explore the MGT 440 Demonstration Course in read/demo context,
   // or if signed in as demo_teacher owning DEMO_PROFESSOR_UID.
-  if (course.isDemonstrationCourse && professorUid.startsWith('demo-teacher-')) return true;
-  if (course.isDemonstrationCourse && course.ownerId === DEMO_PROFESSOR_UID) return true;
+  if (course.isDemonstrationCourse && professorUid.startsWith('demo-viewer-')) return true;
   return false;
 }
 
 export function canProfessorMutateCourse(course: CourseRecord, professorUid: string): boolean {
-  if (course.ownerId === professorUid) return true;
-  if (course.isDemonstrationCourse && (professorUid === DEMO_PROFESSOR_UID || professorUid.startsWith('demo-teacher-'))) {
-    return true;
-  }
-  return false;
+  // Only the owner may change a course; one-click demo viewers are read-only.
+  return course.ownerId === professorUid;
 }
 
 // --- Course Queries & Mutations ---
@@ -379,7 +394,7 @@ export function getCourseAnalytics(
     (ev) => ev.courseId === courseId
   );
 
-  return computeCourseAnalytics({
+  const input = {
     course,
     enrolments,
     studentsByUserId: academicState.studentsByUserId,
@@ -387,8 +402,25 @@ export function getCourseAnalytics(
     grades,
     rubrics,
     rubricEvaluations,
-    publishedOnly,
-  });
+  };
+  const published = computeCourseAnalytics({ ...input, publishedOnly: true });
+  if (publishedOnly) return published;
+
+  // Professor view: draft assessments keep their own gradebook statistics, but official
+  // CLO / PLO attainment is computed from PUBLISHED evidence only (drafts must not show "target met").
+  const all = computeCourseAnalytics({ ...input, publishedOnly: false });
+  const studentSummaries = Object.fromEntries(
+    Object.entries(all.studentSummaries).map(([uid, s]) => [
+      uid,
+      { ...s, cloMap: published.studentSummaries[uid]?.cloMap ?? s.cloMap },
+    ])
+  ) as typeof all.studentSummaries;
+  return {
+    ...all,
+    cloSummaries: published.cloSummaries,
+    programmeOutcomeContributions: published.programmeOutcomeContributions,
+    studentSummaries,
+  };
 }
 
 export function getFullCourseBundleForProfessor(courseId: string, professorUid: string) {
@@ -564,7 +596,10 @@ export function enrollSingleStudent(params: {
       isSyntheticDemo: course.isDemonstrationCourse,
     };
     academicState.studentsByUserId[userId] = student;
-    ensureStudentCredential(userId);
+    ensureStudentCredential(
+      userId,
+      course.isDemonstrationCourse ? DEMO_STUDENT_PASSWORD : crypto.randomBytes(24).toString('hex')
+    );
   }
 
   const dup = academicState.enrolments.find(
@@ -640,7 +675,7 @@ export function previewRosterImport(courseId: string, fileBuffer: Buffer): {
   errorCount: number;
   duplicateCount: number;
 } {
-  const wb = XLSX.read(fileBuffer, { type: 'buffer', raw: false });
+  const wb = XLSX.read(fileBuffer, { type: 'buffer', raw: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
 
@@ -762,6 +797,12 @@ export function createOrUpdateAssessment(params: {
 
   const now = new Date().toISOString();
   const existing = params.assessment.id ? academicState.assessments[params.assessment.id] : undefined;
+  if (params.assessment.id && (!existing || existing.courseId !== course.id)) {
+    return { ok: false, error: 'Assessment not found in this course.' };
+  }
+  // Publication state may only change through the audited release endpoint.
+  delete (params.assessment as Partial<CourseAssessment>).releaseStatus;
+  delete (params.assessment as Partial<CourseAssessment>).publishedAt;
 
   const items = params.assessment.items ?? existing?.items ?? [];
   const computedMax = items.reduce((s, i) => s + (i.maxMarks ?? 0), 0);
@@ -790,7 +831,7 @@ export function createOrUpdateAssessment(params: {
         maxMarks: computedMax > 0 ? computedMax : (params.assessment.maxMarks ?? null),
         courseWeightPercent: params.assessment.courseWeightPercent ?? null,
         status: params.assessment.status ?? 'draft',
-        releaseStatus: params.assessment.releaseStatus ?? 'draft',
+        releaseStatus: 'draft',
         isDemonstrationData: Boolean(params.assessment.isDemonstrationData),
         sourceDocument: params.assessment.sourceDocument ?? null,
         items,
@@ -834,6 +875,28 @@ export function saveGradesBatch(params: {
   const itemById = new Map(assessment.items.map((i) => [i.id, i]));
   const now = new Date().toISOString();
   let revisionsLogged = 0;
+
+  // Validate the WHOLE batch before applying anything (no partial commits).
+  const VALID_STATUSES = new Set<string>(['valid', 'zero', 'absent', 'exempt', 'not_graded', 'withdrawn']);
+  for (const upd of params.updates) {
+    for (const [itemId, m] of Object.entries(upd.itemMarks || {})) {
+      const item = itemById.get(itemId);
+      if (!item) continue;
+      if (!VALID_STATUSES.has(m.status)) {
+        return { ok: false, error: `Invalid mark status "${m.status}". No grades were saved.` };
+      }
+      if (
+        m.status === 'valid' &&
+        (typeof m.earnedMarks !== 'number' || !Number.isFinite(m.earnedMarks) || m.earnedMarks < 0 ||
+          (item.maxMarks !== null && m.earnedMarks > item.maxMarks))
+      ) {
+        return {
+          ok: false,
+          error: `Invalid mark (${m.earnedMarks}) on ${item.numberLabel}. Maximum is ${item.maxMarks}. No grades were saved.`,
+        };
+      }
+    }
+  }
 
   for (const upd of params.updates) {
     const enrol = academicState.enrolments.find(
@@ -1045,7 +1108,7 @@ export function previewGradeImport(params: {
   const assessment = academicState.assessments[params.assessmentId];
   if (!assessment || assessment.courseId !== params.courseId) return null;
 
-  const wb = XLSX.read(params.fileBuffer, { type: 'buffer', raw: false });
+  const wb = XLSX.read(params.fileBuffer, { type: 'buffer', raw: true });
   const sheet = wb.Sheets[wb.SheetNames[0]];
   const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
   const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
@@ -1283,6 +1346,9 @@ export function saveRubric(params: {
 }): AssessmentRubric | null {
   const course = academicState.courses[params.courseId];
   if (!course || !canProfessorMutateCourse(course, params.professorUid)) return null;
+  const prevRubric = academicState.rubrics[params.rubric.id];
+  const targetAss = academicState.assessments[params.rubric.assessmentId];
+  if ((prevRubric && prevRubric.courseId !== course.id) || !targetAss || targetAss.courseId !== course.id) return null;
   const saved: AssessmentRubric = {
     ...params.rubric,
     courseId: course.id,
@@ -1312,6 +1378,9 @@ export function saveRubricEvaluation(params: {
 }): RubricEvaluationRecord | null {
   const course = academicState.courses[params.courseId];
   if (!course || !canProfessorMutateCourse(course, params.professorUid)) return null;
+  const prevEval = academicState.rubricEvaluations[params.evaluation.id];
+  const evalAss = academicState.assessments[params.evaluation.assessmentId];
+  if ((prevEval && prevEval.courseId !== course.id) || !evalAss || evalAss.courseId !== course.id) return null;
   const saved: RubricEvaluationRecord = {
     ...params.evaluation,
     courseId: course.id,
@@ -1347,7 +1416,7 @@ export function exportCourseReportXlsx(params: {
   anonymized: boolean;
 }): Buffer | null {
   const course = academicState.courses[params.courseId];
-  const analytics = getCourseAnalytics(params.courseId, false);
+  const analytics = getCourseAnalytics(params.courseId, true);
   if (!course || !analytics) return null;
 
   const wb = XLSX.utils.book_new();

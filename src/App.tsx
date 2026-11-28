@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FEATURES } from './config/features';
 import { AppProvider } from './context/AppContext';
+import { LanguageToggle } from './i18n/LanguageToggle';
 import { LandingPage } from './pages/LandingPage';
 import { ProfessorPortalPage } from './pages/ProfessorPortalPage';
 import { StudentPortalPage } from './pages/StudentPortalPage';
@@ -53,6 +54,7 @@ export default function App() {
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          <LanguageToggle />
         </BrowserRouter>
       </AppProvider>
     </ErrorBoundary>

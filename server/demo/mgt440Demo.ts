@@ -7,7 +7,7 @@ import type {
   RubricEvaluationRecord,
   StudentAssessmentGrade,
   StudentProfile,
-} from '../types/academic';
+} from '../../src/types/academic';
 
 export const MGT440_COURSE_ID = 'course-uls-mgt440-fall2026';
 export const MGT440_INSTITUTION_ID = 'inst-uls';
@@ -19,7 +19,7 @@ export const DEMO_PROFESSOR_PASSWORD = 'demo-professor-2026';
 const SEED_TIME = '2026-09-07T08:00:00.000Z';
 
 /**
- * Exact verbatim CLO-PLO matrix extracted from Page 4 of
+ * CLO-PLO matrix manually transcribed (tick marks checked against the source) from Page 4 of
  * MGT_440_SYLLABUS_fall_-2026_0d80d563.pdf (Université La Sagesse).
  * Notice COMMON_PLO1..6 and MANAGEMENT_PLO1..3 are preserved as strictly distinct entities.
  */
@@ -119,9 +119,9 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
     institutionName: 'Université La Sagesse',
     faculty: 'Faculty of Economics and Business Administration',
     department: 'Department of Management',
-    programme: 'Bachelor in Business Administration — Management Concentration',
+    programme: "Bachelor's in Business Administration and Finance Program — Management Concentration",
     academicTerm: 'Fall 2026',
-    academicYear: '2026–2027',
+    academicYear: '', // Not stated in the syllabus (only "fall -2026" is given)
     courseCode: 'MGT 440',
     courseTitle: 'Entrepreneurship',
     section: 'Section 1',
@@ -133,18 +133,15 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
     passingGrade: 'D (60–63)',
     textbook: 'Scarborough M. N. (2019), Essentials of Entrepreneurship and Small Business Management, 10th ed., Pearson',
     description:
-      'Introduces undergraduate business students to entrepreneurial foundations, creativity and innovation, feasibility analysis, business model design, forms of business ownership, franchising, bootstrap marketing, pricing, financial planning, cash flow management, and launching a venture project.',
-    objectives: [
-      'Provide students with foundational knowledge of entrepreneurship and small business management.',
-      'Equip students to evaluate feasibility, design viable business models, and develop an operational business plan.',
-      'Connect legal, financial, marketing, and environmental sustainability principles to venture creation.',
-    ],
+      'This course focuses on how job creation is produced by establishing new ventures and small to medium-sized businesses. It provides knowledge, understanding, and skills for creating, organizing, and managing new ventures as independent entities or within corporate structures. This class addresses the unique entrepreneurial experience of conceiving, evaluating, creating, managing, and potentially selling a business. The goal is to provide a solid background with practical application of important concepts applicable to entrepreneurial environment. In addition to creative aspects, key business areas of finance, accounting, marketing, and management will be addressed from an entrepreneurial perspective. The course relies on classroom discussion, participation, case analysis, the creation and building a business plan to develop a comprehensive strategy for launching and managing a business',
+    // The syllabus has a combined "Course Description and Objectives" section and no separate objectives list.
+    objectives: [],
     totalWeeks: 15,
     currentWeek: 10,
     semesterStartDate: '2026-09-07',
     isDemonstrationCourse: true,
     demoDisclaimer:
-      'Course syllabus structure is preserved verbatim from the official Université La Sagesse MGT 440 Fall 2026 syllabus. All 24 enrolled students, assessment items, marks, and rubrics are clearly labelled synthetic demonstration records.',
+      'Course syllabus structure is a manual reference transcription of the official Université La Sagesse MGT 440 Fall 2026 syllabus; CLOs, PLOs, course description and schedule titles/topics follow the source wording, and source inconsistencies are flagged unresolved. All 24 enrolled students, assessment items, marks, and rubrics are clearly labelled synthetic demonstration records.',
     activeSyllabusVersion: 1,
     syllabusVersions: [
       {
@@ -153,14 +150,13 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
         createdAt: SEED_TIME,
         approvedAt: SEED_TIME,
         approvedBy: ownerName,
-        sourceMethod: 'ai_syllabus_import',
+        sourceMethod: 'manual',
         documentRef: {
           id: 'doc-mgt440-syllabus-fall2026',
           fileName: 'MGT 440 SYLLABUS fall -2026.pdf',
           mimeType: 'application/pdf',
           uploadedAt: SEED_TIME,
           uploadedBy: ownerName,
-          publicDemoAssetUrl: '/assets/aistudio/MGT_440_SYLLABUS_fall_-2026_0d80d563.pdf',
           isPrivate: false,
         },
         inconsistencies: [
@@ -194,8 +190,39 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
             sourceRef: 'Syllabus pp. 7–8',
             resolved: false,
           },
+          {
+            id: 'inc-wk7-9-clo-range',
+            severity: 'ambiguous',
+            category: 'outcomes',
+            summary: 'Weeks 7–9 Matching CLOs "CLO2 – CLO5 / CLO6 – CLO7": range or pair notation unclear',
+            details:
+              'Page 6 (Weekly Content, Weeks 7, 8 & 9, Chapters 6, 7, 8) lists Matching CLOs as "CLO2 – CLO5" and "CLO6 – CLO7". Read as ranges this is CLO2, CLO3, CLO4, CLO5, CLO6, CLO7; read as pairs it is CLO2, CLO5, CLO6, CLO7. The demonstration uses the pair reading {CLO2, CLO5, CLO6, CLO7} pending professor confirmation.',
+            sourceRef: 'Syllabus p. 6',
+            resolved: false,
+          },
+          {
+            id: 'inc-project-presentation-week',
+            severity: 'conflict',
+            category: 'schedule',
+            summary: 'Project Presentation week conflict: Week 14 in Weekly Schedule vs Weeks 14, 15 in Key Dates',
+            details:
+              'Page 7 (Weekly Content) lists "Project Presentation: Assignments/Case studies" in Week 14 only (Week 15 is "FINAL Exam (Chapters 7, 8, 9, 11, 12, & 13) / FINAL PROJECT"), while Page 8 (Key Dates) lists Project Presentation in "Week 14, 15". ConceptLens does not silently resolve this; professor confirmation is required.',
+            sourceRef: 'Syllabus p. 7 & p. 8',
+            resolved: false,
+          },
+          {
+            id: 'inc-final-exam-ch6',
+            severity: 'ambiguous',
+            category: 'assessment',
+            summary: 'Final Exam chapter list (7, 8, 9, 11, 12 & 13) omits Chapter 6',
+            details:
+              'Page 7 lists "FINAL Exam (Chapters 7, 8, 9, 11, 12, & 13)", which omits Chapter 6 (Forms of business ownership, taught in Weeks 7–9 together with Chapters 7 & 8 on Page 6) and Chapters 1, 3, 4 & 5. It is not stated whether the omission of Chapter 6 is intentional.',
+            sourceRef: 'Syllabus pp. 6–7',
+            resolved: false,
+          },
         ],
-        changeSummary: 'Initial verified import from official MGT 440 Fall 2026 syllabus PDF.',
+        changeSummary:
+          'Manual reference transcription of the official MGT 440 syllabus for demonstration; not an AI import.',
       },
     ],
     clos: [
@@ -349,8 +376,13 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       {
         id: 'ch-1',
         chapterNumber: 'Chapter 1',
-        title: 'The Foundations of Entrepreneurship',
-        topics: ['Entrepreneurial profile & mindset', 'Small business economic impact', 'Benefits & drawbacks of entrepreneurship'],
+        title: 'The Foundations of Entrepreneurship.',
+        topics: [
+          'The world of the entrepreneur',
+          'What is an entrepreneur?',
+          'The benefits of entrepreneurship',
+          'The Potential drawbacks of entrepreneurship',
+        ],
         startWeek: 1,
         endWeek: 2,
         teachingMethods: ['Interactive Lecture', 'Inquiry Guided Learning'],
@@ -362,10 +394,16 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
         id: 'ch-3',
         chapterNumber: 'Chapter 3',
         title: 'Creativity and Innovation: Keys to Entrepreneurial Success',
-        topics: ['Creative thinking barriers', 'Innovation process', 'Protecting intellectual property'],
+        topics: [
+          'Creativity, innovation and entrepreneurship',
+          'Creative thinking',
+          'How to enhance creativity?',
+          'The creative process',
+          'Techniques for improving the creative process',
+        ],
         startWeek: 3,
         endWeek: 4,
-        teachingMethods: ['Interactive Lecture', 'Role Plays / Simulations'],
+        teachingMethods: ['Interactive Lecture', 'Role Plays and Simulations'],
         cloIds: ['CLO1'],
         status: 'completed',
         completedAt: '2026-10-02T12:00:00.000Z',
@@ -373,8 +411,15 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       {
         id: 'ch-4-5',
         chapterNumber: 'Chapters 4 & 5',
-        title: 'Conducting a Feasibility Analysis & Designing a Business Model / Crafting a Business Plan and Strategic Plan',
-        topics: ['Industry, market & financial feasibility', 'Business Model Canvas', 'Strategic competitive advantage', 'Regulatory & environmental considerations'],
+        title: 'Conducting a Feasibility analysis and Designing a Business Model / Crafting a Business plan and building a solid strategic plan',
+        topics: [
+          'Building a competitive advantage',
+          'The strategic management process',
+          'Conducting a feasibility analysis',
+          'Why develop a business plan',
+          'The elements of a business plan',
+          'What lenders and investors look for in a business plan',
+        ],
         startWeek: 5,
         endWeek: 6,
         teachingMethods: ['Case-Based Learning', 'Interactive Lecture'],
@@ -385,23 +430,44 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       {
         id: 'ch-6-7-8',
         chapterNumber: 'Chapters 6, 7 & 8',
-        title: 'Forms of Business Ownership, Buying an Existing Business & Franchising and the Entrepreneur',
-        topics: ['Sole proprietorship, partnership & corporation legal forms', 'Regulatory registration & liability', 'Evaluating an existing business', 'Franchise models & agreements'],
+        title: 'Forms of business ownership, buying an existing business, & Franchising and the Entrepreneur',
+        topics: [
+          'The sole proprietorship',
+          'The partnership',
+          'Corporations',
+          'Other forms of ownership',
+          'Understand the advantages and disadvantages of buying an existing business.',
+          'Define the steps involved in the right way to buy a business.',
+          'Describe the methods of evaluating existing businesses.',
+          'Understand how the negotiation process works and identify the factors that affect it.',
+          'Types of franchising',
+          'The benefits of buying a franchise',
+          'The drawbacks of buying a franchise',
+        ],
         startWeek: 7,
         endWeek: 9,
         teachingMethods: ['Lecture', 'Directed Discussion', 'Case-Based Learning'],
         cloIds: ['CLO2', 'CLO5', 'CLO6', 'CLO7'],
+        notes:
+          'Syllabus p. 6 lists "CLO2 – CLO5 / CLO6 – CLO7"; interpreted here as CLO2, CLO5, CLO6, CLO7 pending resolution of inconsistency inc-wk7-9-clo-range.',
         status: 'completed',
         completedAt: '2026-11-06T12:00:00.000Z',
       },
       {
         id: 'ch-9-11',
         chapterNumber: 'Chapters 9 & 11',
-        title: 'Building a Powerful Bootstrap Marketing Plan / Pricing and Credit Strategies',
-        topics: ['Target market definition & guerilla marketing', 'Pricing strategies & break-even', 'Credit policy'],
+        title: 'Building a powerful Boostrap marketing plan / Pricing and Credit Strategies', // "Boostrap" spelled as in the source
+        topics: [
+          'Building a guerrilla marketing plan',
+          'Pinpointing the target market',
+          'Determining customer needs and wants through market research',
+          'Three potent forces: image, competition, and value',
+          'Pricing strategies and tactics',
+          'The impact of credit on pricing',
+        ],
         startWeek: 10,
         endWeek: 11,
-        teachingMethods: ['Interactive Lecture', 'Case-Based Learning'],
+        teachingMethods: ['Lecture & Directed Discussion', 'Problem-based Learning'],
         cloIds: ['CLO7', 'CLO8'],
         status: 'in_progress',
       },
@@ -409,23 +475,34 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
         id: 'ch-12-13',
         chapterNumber: 'Chapters 12 & 13',
         title: 'Creating a Successful Financial Plan & Managing Cash Flow',
-        topics: ['Pro forma financial statements', 'Ratio analysis', 'Cash budget & working capital'],
+        topics: [
+          'Describe how to prepare the basic financial statements and use them to manage a small business.',
+          'Create projected (pro forma) financial statements.',
+          'Understand the basic financial statements',
+          "Explain the importance of cash management to a small company's success.",
+          'Differentiate between cash and profits.',
+          'Describe the five steps in creating a cash budget.',
+          'Describe the fundamental principles involved in managing the "big three" of cash management: accounts receivable, accounts payable, and inventory.',
+          'Explain the techniques for avoiding a cash crunch in a small company.',
+        ],
         startWeek: 12,
         endWeek: 13,
-        teachingMethods: ['Interactive Lecture', 'Applied Workshop'],
+        teachingMethods: ['Lecture & Directed Discussion', 'Problem-based Learning'],
         cloIds: ['CLO7', 'CLO8'],
         status: 'not_started',
       },
       {
         id: 'ch-14-proj',
         chapterNumber: 'Week 14',
-        title: 'Project Presentation: Assignments / Case Studies',
-        topics: ['Venture pitch & business plan defense', 'Peer & faculty rubric evaluation'],
+        title: 'Project Presentation: Assignments/Case studies',
+        topics: [],
         startWeek: 14,
         endWeek: 14,
-        teachingMethods: ['Project Presentation'],
-        cloIds: ['CLO6', 'CLO7', 'CLO8'],
+        teachingMethods: [],
+        cloIds: [],
         status: 'not_started',
+        notes:
+          'Syllabus p. 7 lists this Week 14 row with no chapter, topics, teaching method or Matching CLOs. Key Dates (p. 8) list Project Presentation in Weeks 14, 15 — see inconsistency inc-project-presentation-week.',
       },
     ],
     gradingWeights: [
@@ -496,7 +573,7 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
         academicWeek: 8,
         date: '2026-10-28',
         description:
-          'Conducted 20-minute regulatory comparison workshop contrasting Lebanese/commercial sole proprietorship, SARL, and SAL registration steps and liability obligations after Test 1 revealed widespread gaps on CLO2.',
+          '[Synthetic demonstration record] Conducted 20-minute regulatory comparison workshop contrasting Lebanese/commercial sole proprietorship, SARL, and SAL registration steps and liability obligations after Test 1 revealed widespread gaps on CLO2.',
         followUpAssessmentId: 'mgt440-test2',
         recordedBy: ownerName,
       },
@@ -588,6 +665,8 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       publishedAt: '2026-10-26T14:00:00.000Z',
       isDemonstrationData: true,
       demoLabel: 'Synthetic demonstration paper examination structure & marks',
+      notes:
+        'Demonstration assumption: Week 7 (Weekly Schedule, p. 6) chosen over Week 5 (Key Dates, p. 8) pending resolution of inconsistency inc-test1-week.',
       sourceDocument: {
         id: 'exam-doc-t1',
         fileName: 'MGT440_Test1_Demo_Sample.pdf',
@@ -713,6 +792,8 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       publishedAt: '2026-11-16T15:00:00.000Z',
       isDemonstrationData: true,
       demoLabel: 'Synthetic demonstration paper examination showing CLO2 reassessment improvement',
+      notes:
+        'Demonstration assumption: Chapter 9 omitted (syllabus p. 6 says Test 2 covers Chapters 6, 7, 8 & 9, but Chapter 9 is taught in Weeks 10–11) pending resolution of inconsistency inc-test2-ch9.',
       sourceDocument: {
         id: 'exam-doc-t2',
         fileName: 'MGT440_Test2_Demo_Sample.pdf',
@@ -847,6 +928,8 @@ export function createMgt440DemoSeed(ownerId: string = DEMO_PROFESSOR_UID, owner
       releaseStatus: 'draft', // Kept in draft until Week 14 grading is completed and published
       isDemonstrationData: true,
       demoLabel: 'Illustrative demonstration project rubric — NOT an official FIBAA or ABET accreditation grid',
+      notes:
+        'Demonstration assumption: Week 14 chosen (Weekly Schedule, p. 7) over Weeks 14, 15 (Key Dates, p. 8) pending resolution of inconsistency inc-project-presentation-week. Intended CLOs are a demonstration choice; the syllabus Week 14 row lists no Matching CLOs.',
       items: [],
       alignmentAlerts: [],
       rubricId: 'rubric-mgt440-project',

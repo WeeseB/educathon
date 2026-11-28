@@ -901,7 +901,11 @@ async function startServer() {
   // --- Vite Dev Middleware / Production Static Hosting ---
   if (!IS_PROD) {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        // Never serve data files, server code or internal assets from the dev server.
+        fs: { deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/server/**', '**/server.ts', '**/.conceptlens_academic_state.json', '**/verification/**'] },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -919,7 +923,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST || (IS_PROD ? '0.0.0.0' : '127.0.0.1'), () => {
     console.log(`ConceptLens server listening on http://0.0.0.0:${PORT}`);
   });
 }

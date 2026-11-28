@@ -102,6 +102,10 @@ export interface CloPloAlignment {
   approved: boolean;
   source: 'syllabus_matrix' | 'professor_manual' | 'ai_suggested';
   notes?: string;
+  /** CL-22: whether the mapping is printed in the source document or inferred by AI. */
+  evidence?: MappingEvidence;
+  /** CL-22: where in the source the mapping appears, e.g. "p.4 alignment matrix". */
+  sourceRef?: string;
 }
 
 export interface ChapterItem {
@@ -116,6 +120,8 @@ export interface ChapterItem {
   status: ChapterStatus;
   completedAt?: string | null;
   notes?: string;
+  /** CL-22: provenance per linked CLO id (key = cloId). */
+  cloLinkEvidence?: Record<string, MappingEvidence>;
 }
 
 export interface GradingWeightItem {
@@ -225,6 +231,8 @@ export interface AlignmentAlert {
   reasoning: string;
   recommendation: string;
   status: 'open' | 'accepted' | 'dismissed' | 'deferred_later';
+  /** CL-23: true when the alert text was produced by AI (not by a deterministic engine). */
+  aiGenerated?: boolean;
 }
 
 export interface AssessmentDocumentRef {
@@ -347,6 +355,8 @@ export interface AssessmentRubric {
   criteria: RubricCriterion[];
   createdAt: string;
   updatedAt: string;
+  /** CL-21: warnings raised during AI extraction (e.g. missing maximum marks). */
+  extractionWarnings?: string[];
 }
 
 export interface RubricCriterionScore {
@@ -608,3 +618,6 @@ export interface CourseAnalyticsSnapshot {
     distributionBuckets: Array<{ label: string; count: number }>;
   }>;
 }
+
+/** CL-22: provenance of an outcome mapping. */
+export type MappingEvidence = 'source_explicit' | 'ai_inferred';
