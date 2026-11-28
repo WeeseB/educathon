@@ -28,7 +28,7 @@ import type {
   SyllabusInconsistency,
 } from '../src/types/academic';
 
-// CL-18: shared documented default (process.env.GEMINI_MODEL || 'gemini-2.5-flash').
+// CL-18: shared documented default (process.env.GEMINI_MODEL || 'gemini-3.8-flash').
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
 
 function getClient(): GoogleGenAI {

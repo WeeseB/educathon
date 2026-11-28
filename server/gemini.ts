@@ -16,7 +16,7 @@ import type {
 } from '../src/types/domain';
 
 /** CL-18: documented default model; override with GEMINI_MODEL. */
-export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
 
 /** Error raised when Gemini output fails runtime schema validation (never retried). */
