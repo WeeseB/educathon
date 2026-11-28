@@ -1,0 +1,6 @@
+{
+  "name": "ConceptLens",
+  "description": "Beyond the answer. Diagnostic classroom learning intelligence and official O*NET vocational career exploration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

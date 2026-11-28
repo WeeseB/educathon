@@ -1,0 +1,360 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated professor profile document isolated per owner UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["teacher", "professor"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt", "updatedAt"]
+    },
+    "AcademicCourse": {
+      "title": "AcademicCourse",
+      "description": "Persistent semester-long academic course owned by a verified professor.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "institutionId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "courseCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "courseTitle": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "academicTerm": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "activeSyllabusVersion": { "type": "number" },
+        "totalWeeks": { "type": "number" },
+        "currentWeek": { "type": "number" },
+        "isDemonstrationCourse": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "institutionId",
+        "courseCode",
+        "courseTitle",
+        "academicTerm",
+        "activeSyllabusVersion",
+        "totalWeeks",
+        "currentWeek",
+        "isDemonstrationCourse",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CourseEnrolment": {
+      "title": "CourseEnrolment",
+      "description": "Student enrolment link scoped under a professor-owned course.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "status": { "type": "string", "enum": ["active", "withdrawn", "inactive"] },
+        "enrolledAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "ownerId", "studentUserId", "studentId", "status", "enrolledAt", "updatedAt"]
+    },
+    "CourseAssessment": {
+      "title": "CourseAssessment",
+      "description": "Professor-owned formal paper assessment or project with private documents and exercise-level CLO mappings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "type": { "type": "string", "enum": ["test", "midterm", "final_exam", "assignment", "case_study", "lab", "project", "presentation", "other"] },
+        "academicWeek": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "scheduled", "completed", "graded"] },
+        "releaseStatus": { "type": "string", "enum": ["draft", "published"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "ownerId", "version", "name", "type", "academicWeek", "status", "releaseStatus", "createdAt", "updatedAt"]
+    },
+    "StudentAssessmentGrade": {
+      "title": "StudentAssessmentGrade",
+      "description": "Confidential exercise-level student grade record. Students may ONLY read their own record once releaseStatus == published.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assessmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentUserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "releaseStatus": { "type": "string", "enum": ["draft", "published"] },
+        "itemMarks": { "type": "object", "description": "Map of stable itemId to graded status & earned marks" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "assessmentId", "ownerId", "studentUserId", "studentId", "releaseStatus", "itemMarks", "updatedAt"]
+    },
+    "AssessmentRubric": {
+      "title": "AssessmentRubric",
+      "description": "Professor-owned configurable project or practical assessment rubric.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assessmentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "approvalStatus": { "type": "string", "enum": ["draft", "approved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "courseId", "assessmentId", "ownerId", "name", "approvalStatus", "createdAt", "updatedAt"]
+    },
+    "ClassroomSession": {
+      "title": "ClassroomSession",
+      "description": "Teacher-owned live diagnostic classroom quiz session (optionally linked to a course).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[A-Z0-9]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "educationalLevel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "className": { "type": "string", "maxLength": 80 },
+        "learningObjectives": { "type": "array", "description": "Up to 10 concise learning objectives" },
+        "confidenceEnabled": { "type": "boolean" },
+        "state": {
+          "type": "string",
+          "enum": ["CREATED", "LOBBY", "QUESTION_ACTIVE", "QUESTION_CLOSED", "RESULTS", "COMPLETED"]
+        },
+        "activeQuestionId": { "type": "string", "maxLength": 128 },
+        "activeQuestionVersion": { "type": "number" },
+        "activeAttemptId": { "type": "string", "maxLength": 64 },
+        "stateRevision": { "type": "number" },
+        "resultsReleased": { "type": "boolean" },
+        "questionIds": { "type": "array", "description": "Up to 50 ordered question IDs" },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "code",
+        "ownerId",
+        "title",
+        "subject",
+        "topic",
+        "educationalLevel",
+        "confidenceEnabled",
+        "state",
+        "stateRevision",
+        "resultsReleased",
+        "questionIds",
+        "isDemo",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DiagnosticQuestion": {
+      "title": "DiagnosticQuestion",
+      "description": "Private teacher-owned question containing answer keys, diagnostic distractors, and misconception mappings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "version": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "topic": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "educationalLevel": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "learningObjective": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "text": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "questionType": { "type": "string", "maxLength": 40 },
+        "difficulty": { "type": "string", "enum": ["introductory", "intermediate", "challenging"] },
+        "correctOptionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "explanation": { "type": "string", "maxLength": 1200 },
+        "options": { "type": "array", "description": "2 to 6 answer option objects" },
+        "targetedMisconceptionIds": { "type": "array", "description": "Up to 10 canonical misconception IDs" },
+        "approved": { "type": "boolean" },
+        "sourceType": { "type": "string", "enum": ["builtin", "teacher", "ai_generated"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "version",
+        "ownerId",
+        "subject",
+        "topic",
+        "educationalLevel",
+        "learningObjective",
+        "text",
+        "questionType",
+        "difficulty",
+        "correctOptionId",
+        "explanation",
+        "options",
+        "targetedMisconceptionIds",
+        "approved",
+        "sourceType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ClassroomParticipant": {
+      "title": "ClassroomParticipant",
+      "description": "Classroom participant record synced under a teacher-owned session.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "isSynthetic": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "sessionId", "ownerId", "displayName", "joinedAt", "updatedAt"]
+    },
+    "StudentResponse": {
+      "title": "StudentResponse",
+      "description": "Authoritative graded student response associated with a specific question version.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "questionVersion": { "type": "number" },
+        "attemptId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "selectedOptionId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "isCorrect": { "type": "boolean" },
+        "diagnosticStatus": { "type": "string", "enum": ["correct", "diagnostic", "non_diagnostic"] },
+        "misconceptionId": { "type": "string", "maxLength": 128 },
+        "confidence": { "type": "string", "maxLength": 24 },
+        "submittedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "ownerId",
+        "participantId",
+        "questionId",
+        "questionVersion",
+        "attemptId",
+        "selectedOptionId",
+        "isCorrect",
+        "diagnosticStatus",
+        "submittedAt"
+      ]
+    },
+    "InterventionRecord": {
+      "title": "InterventionRecord",
+      "description": "Closed-loop teaching intervention linked to baseline and verification questions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sessionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "misconceptionId": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "misconceptionTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "learningObjective": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "teachingNote": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "baselineQuestionIds": { "type": "array", "description": "Up to 20 baseline question IDs" },
+        "verificationQuestionId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "ownerId",
+        "misconceptionId",
+        "misconceptionTitle",
+        "learningObjective",
+        "teachingNote",
+        "baselineQuestionIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CareerProfile": {
+      "title": "CareerProfile",
+      "description": "Preserved paused module — optional private user-saved O*NET Mini-IP profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "scores": { "type": "object", "description": "RIASEC numeric scores map" },
+        "maxPossiblePerDimension": { "type": "number" },
+        "instrumentVersion": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "sourceMode": { "type": "string", "enum": ["onet_mini_ip_2016", "onet_web_services", "manual_official_scores"] },
+        "savedOccupationCodes": { "type": "array", "description": "Up to 30 saved O*NET-SOC codes" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "scores", "maxPossiblePerDimension", "instrumentVersion", "sourceMode", "savedOccupationCodes", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated professor profile isolated by UID."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/AcademicCourse" },
+      "description": "Persistent semester-long academic courses owned by verified professors."
+    },
+    "/courses/{courseId}/enrolments/{enrolmentId}": {
+      "schema": { "$ref": "#/entities/CourseEnrolment" },
+      "description": "Student enrolments scoped under a professor-owned course."
+    },
+    "/courses/{courseId}/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/CourseAssessment" },
+      "description": "Formal paper assessments, projects, and approved CLO mappings (private to professor)."
+    },
+    "/courses/{courseId}/grades/{gradeId}": {
+      "schema": { "$ref": "#/entities/StudentAssessmentGrade" },
+      "description": "Exercise-level student marks. Draft marks strictly professor-only; published marks readable by matching student UID only."
+    },
+    "/courses/{courseId}/rubrics/{rubricId}": {
+      "schema": { "$ref": "#/entities/AssessmentRubric" },
+      "description": "Configurable project and practical assessment rubrics owned by the course professor."
+    },
+    "/questionBanks/{questionId}": {
+      "schema": { "$ref": "#/entities/DiagnosticQuestion" },
+      "description": "Reusable teacher-authored and approved AI-generated live diagnostic questions."
+    },
+    "/sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/ClassroomSession" },
+      "description": "Live diagnostic classroom sessions (course-linked or standalone)."
+    },
+    "/sessions/{sessionId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/DiagnosticQuestion" },
+      "description": "Private session question versions and diagnostic distractor metadata."
+    },
+    "/sessions/{sessionId}/participants/{participantId}": {
+      "schema": { "$ref": "#/entities/ClassroomParticipant" },
+      "description": "Participants synced to a teacher-owned classroom session."
+    },
+    "/sessions/{sessionId}/responses/{responseId}": {
+      "schema": { "$ref": "#/entities/StudentResponse" },
+      "description": "Graded responses synced under a teacher-owned classroom session."
+    },
+    "/sessions/{sessionId}/interventions/{interventionId}": {
+      "schema": { "$ref": "#/entities/InterventionRecord" },
+      "description": "Closed-loop educational interventions under a teacher-owned classroom session."
+    },
+    "/careerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/CareerProfile" },
+      "description": "Preserved private career profile collection (feature disabled via flag)."
+    }
+  }
+}

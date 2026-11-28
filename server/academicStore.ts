@@ -1,0 +1,1617 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import * as XLSX from 'xlsx';
+import {
+  createMgt440DemoSeed,
+  DEMO_PROFESSOR_EMAIL,
+  DEMO_PROFESSOR_PASSWORD,
+  DEMO_PROFESSOR_UID,
+  DEMO_STUDENT_PASSWORD,
+  MGT440_COURSE_ID,
+  MGT440_INSTITUTION_ID,
+} from '../src/data/mgt440Demo';
+import { computeCourseAnalytics, roundDisplay, validateItemMappingAllocation } from '../src/lib/outcomeEngine';
+import type {
+  AssessmentRubric,
+  AuditLogEntry,
+  CourseAnalyticsSnapshot,
+  CourseAssessment,
+  CourseEnrolment,
+  CourseRecord,
+  GradeImportAudit,
+  GradeRevisionRecord,
+  GradeValueStatus,
+  RubricEvaluationRecord,
+  StudentAssessmentGrade,
+  StudentProfile,
+} from '../src/types/academic';
+import { signAppToken, verifyAppToken } from './classroomStore';
+
+/**
+ * IdentityProvider abstraction ready for future institutional OIDC/SAML/Moodle OAuth
+ * without storing, forwarding, or faking real Moodle credentials.
+ */
+export interface AuthenticatedStudentIdentity {
+  userId: string;
+  studentId: string;
+  institutionId: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  isSyntheticDemo: boolean;
+  provider: 'demo_university_identity';
+}
+
+export interface IdentityProvider {
+  readonly providerId: string;
+  readonly label: string;
+  readonly isInstitutionalSsoActive: boolean;
+  authenticateStudent(params: {
+    institutionId: string;
+    studentId: string;
+    password: string;
+  }): AuthenticatedStudentIdentity | null;
+}
+
+interface StoredCredential {
+  saltHex: string;
+  hashHex: string;
+}
+
+interface AcademicStateFile {
+  courses: Record<string, CourseRecord>;
+  studentsByUserId: Record<string, StudentProfile>;
+  enrolments: CourseEnrolment[];
+  assessments: Record<string, CourseAssessment>;
+  grades: Record<string, StudentAssessmentGrade>; // key: `${assessmentId}::${studentUserId}`
+  gradeRevisions: GradeRevisionRecord[];
+  gradeImports: GradeImportAudit[];
+  rubrics: Record<string, AssessmentRubric>;
+  rubricEvaluations: Record<string, RubricEvaluationRecord>;
+  auditLogs: AuditLogEntry[];
+}
+
+const STATE_FILE_PATH = path.resolve(process.cwd(), '.conceptlens_academic_state.json');
+
+function hashPassword(password: string, saltHex?: string): StoredCredential {
+  const salt = saltHex || crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 32).toString('hex');
+  return { saltHex: salt, hashHex: derived };
+}
+
+function verifyPassword(password: string, cred: StoredCredential): boolean {
+  const candidate = crypto.scryptSync(password, cred.saltHex, 32);
+  const stored = Buffer.from(cred.hashHex, 'hex');
+  if (candidate.length !== stored.length) return false;
+  return crypto.timingSafeEqual(candidate, stored);
+}
+
+// Credential table (salted scrypt hashes only — never plaintext passwords)
+const studentCredentials = new Map<string, StoredCredential>();
+const professorDemoCredential = hashPassword(DEMO_PROFESSOR_PASSWORD);
+
+function ensureStudentCredential(userId: string, initialPassword = DEMO_STUDENT_PASSWORD): void {
+  if (!studentCredentials.has(userId)) {
+    studentCredentials.set(userId, hashPassword(initialPassword));
+  }
+}
+
+function createInitialState(): AcademicStateFile {
+  const seed = createMgt440DemoSeed(DEMO_PROFESSOR_UID);
+  const state: AcademicStateFile = {
+    courses: { [seed.course.id]: seed.course },
+    studentsByUserId: {},
+    enrolments: [...seed.enrolments],
+    assessments: {},
+    grades: {},
+    gradeRevisions: [],
+    gradeImports: [],
+    rubrics: {},
+    rubricEvaluations: {},
+    auditLogs: [
+      {
+        id: 'audit-seed-1',
+        courseId: seed.course.id,
+        category: 'syllabus',
+        actorUid: DEMO_PROFESSOR_UID,
+        actorName: seed.course.ownerName,
+        summary: 'Approved MGT 440 Fall 2026 syllabus v1 (3 source inconsistencies flagged for confirmation).',
+        timestamp: seed.course.createdAt,
+      },
+    ],
+  };
+
+  for (const s of seed.students) {
+    state.studentsByUserId[s.userId] = s;
+    ensureStudentCredential(s.userId);
+  }
+  for (const a of seed.assessments) {
+    state.assessments[a.id] = a;
+  }
+  for (const g of seed.grades) {
+    state.grades[`${g.assessmentId}::${g.studentUserId}`] = g;
+  }
+  for (const r of seed.rubrics) {
+    state.rubrics[r.id] = r;
+  }
+  for (const ev of seed.rubricEvaluations) {
+    state.rubricEvaluations[ev.id] = ev;
+  }
+  return state;
+}
+
+function loadOrInitializeState(): AcademicStateFile {
+  try {
+    if (fs.existsSync(STATE_FILE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(STATE_FILE_PATH, 'utf8')) as AcademicStateFile;
+      if (parsed && parsed.courses && parsed.courses[MGT440_COURSE_ID]) {
+        for (const uid of Object.keys(parsed.studentsByUserId || {})) {
+          ensureStudentCredential(uid);
+        }
+        return parsed;
+      }
+    }
+  } catch {
+    // Fall back cleanly to deterministic seed
+  }
+  const fresh = createInitialState();
+  persistState(fresh);
+  return fresh;
+}
+
+const academicState: AcademicStateFile = loadOrInitializeState();
+
+function persistState(state: AcademicStateFile = academicState): void {
+  try {
+    fs.writeFileSync(STATE_FILE_PATH, JSON.stringify(state, null, 2), 'utf8');
+  } catch (err) {
+    console.warn('Could not persist academic state file:', err);
+  }
+}
+
+export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): AuditLogEntry {
+  const rec: AuditLogEntry = {
+    ...entry,
+    id: `audit-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    timestamp: new Date().toISOString(),
+  };
+  academicState.auditLogs.unshift(rec);
+  if (academicState.auditLogs.length > 500) {
+    academicState.auditLogs.length = 500;
+  }
+  persistState();
+  return rec;
+}
+
+// --- Identity Provider (Demo University Auth — Abstracted for Future Institutional SSO/OIDC/SAML) ---
+export const demoUniversityIdentityProvider: IdentityProvider = {
+  providerId: 'demo_university_identity',
+  label: 'Demonstration University Student Identity (Not connected to live institutional Moodle SSO)',
+  isInstitutionalSsoActive: false,
+  authenticateStudent({ institutionId, studentId, password }) {
+    const cleanSid = studentId.trim();
+    const cleanInst = (institutionId || MGT440_INSTITUTION_ID).trim();
+    const student = Object.values(academicState.studentsByUserId).find(
+      (s) => s.studentId === cleanSid && s.institutionId === cleanInst
+    );
+    if (!student) return null;
+    ensureStudentCredential(student.userId);
+    const cred = studentCredentials.get(student.userId);
+    if (!cred || !verifyPassword(password, cred)) return null;
+    return {
+      userId: student.userId,
+      studentId: student.studentId,
+      institutionId: student.institutionId,
+      firstName: student.firstName,
+      lastName: student.lastName,
+      email: student.email,
+      isSyntheticDemo: student.isSyntheticDemo,
+      provider: 'demo_university_identity',
+    };
+  },
+};
+
+export function authenticateDemoProfessor(email: string, password: string): {
+  token: string;
+  uid: string;
+  displayName: string;
+  email: string;
+} | null {
+  if (email.trim().toLowerCase() !== DEMO_PROFESSOR_EMAIL.toLowerCase()) return null;
+  if (!verifyPassword(password, professorDemoCredential)) return null;
+  const token = signAppToken({ role: 'demo_teacher', sub: DEMO_PROFESSOR_UID }, 43200);
+  return {
+    token,
+    uid: DEMO_PROFESSOR_UID,
+    displayName: 'Dr. Samira Khoury (Demo Professor)',
+    email: DEMO_PROFESSOR_EMAIL,
+  };
+}
+
+export function issueDemoProfessorSession(): {
+  token: string;
+  uid: string;
+  displayName: string;
+  email: string;
+} {
+  const token = signAppToken({ role: 'demo_teacher', sub: DEMO_PROFESSOR_UID }, 43200);
+  return {
+    token,
+    uid: DEMO_PROFESSOR_UID,
+    displayName: 'Dr. Samira Khoury (Demo Professor)',
+    email: DEMO_PROFESSOR_EMAIL,
+  };
+}
+
+export function authenticateStudentAccount(params: {
+  institutionId?: string;
+  studentId: string;
+  password: string;
+}): { token: string; identity: AuthenticatedStudentIdentity } | null {
+  const identity = demoUniversityIdentityProvider.authenticateStudent({
+    institutionId: params.institutionId || MGT440_INSTITUTION_ID,
+    studentId: params.studentId,
+    password: params.password,
+  });
+  if (!identity) return null;
+  // Sign HMAC Bearer token scoped strictly to this student's internal userId
+  const token = signAppToken(
+    {
+      role: 'student',
+      sub: identity.userId,
+      sessionId: `account:${identity.institutionId}:${identity.studentId}`,
+    },
+    43200
+  );
+  return { token, identity };
+}
+
+export function verifyStudentAccountToken(token: string | null | undefined): AuthenticatedStudentIdentity | null {
+  const payload = verifyAppToken(token);
+  if (!payload || payload.role !== 'student' || !payload.sessionId?.startsWith('account:')) {
+    return null;
+  }
+  const student = academicState.studentsByUserId[payload.sub];
+  if (!student) return null;
+  return {
+    userId: student.userId,
+    studentId: student.studentId,
+    institutionId: student.institutionId,
+    firstName: student.firstName,
+    lastName: student.lastName,
+    email: student.email,
+    isSyntheticDemo: student.isSyntheticDemo,
+    provider: 'demo_university_identity',
+  };
+}
+
+export function listDemoStudentProfiles(): Array<{
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  archetype: string;
+  description: string;
+}> {
+  const descriptions: Record<string, string> = {
+    improving: 'CLO2 improved from 4/10 (40%) on Test 1 to 8/10 (80%) on Test 2 (+40 pp)',
+    persistent_gap: 'Persistent performance gaps on CLO2 and CLO5 across both tests',
+    insufficient_evidence: 'Absent for Test 1; partial evidence on Test 2 — demonstrates missing vs zero handling',
+    consistently_strong: 'Consistently strong attainment across all assessed learning outcomes',
+  };
+  return Object.values(academicState.studentsByUserId)
+    .filter((s) =>
+      ['improving', 'persistent_gap', 'insufficient_evidence', 'consistently_strong'].includes(
+        s.demoArchetype || ''
+      )
+    )
+    .map((s) => ({
+      studentId: s.studentId,
+      firstName: s.firstName,
+      lastName: s.lastName,
+      archetype: s.demoArchetype || 'standard',
+      description: descriptions[s.demoArchetype || ''] || 'Synthetic demo student',
+    }));
+}
+
+// --- RBAC Helper ---
+export function canProfessorAccessCourse(course: CourseRecord, professorUid: string): boolean {
+  if (course.ownerId === professorUid) return true;
+  // Authenticated professors can also view/explore the MGT 440 Demonstration Course in read/demo context,
+  // or if signed in as demo_teacher owning DEMO_PROFESSOR_UID.
+  if (course.isDemonstrationCourse && professorUid.startsWith('demo-teacher-')) return true;
+  if (course.isDemonstrationCourse && course.ownerId === DEMO_PROFESSOR_UID) return true;
+  return false;
+}
+
+export function canProfessorMutateCourse(course: CourseRecord, professorUid: string): boolean {
+  if (course.ownerId === professorUid) return true;
+  if (course.isDemonstrationCourse && (professorUid === DEMO_PROFESSOR_UID || professorUid.startsWith('demo-teacher-'))) {
+    return true;
+  }
+  return false;
+}
+
+// --- Course Queries & Mutations ---
+export function listCoursesForProfessor(professorUid: string): Array<{
+  course: CourseRecord;
+  activeStudentsCount: number;
+  assessmentsCount: number;
+  closBelowTargetCount: number;
+  closMissingEvidenceCount: number;
+  openInconsistenciesCount: number;
+}> {
+  const courses = Object.values(academicState.courses).filter((c) =>
+    canProfessorAccessCourse(c, professorUid)
+  );
+  return courses.map((course) => {
+    const snap = getCourseAnalytics(course.id, false);
+    const openInc =
+      course.syllabusVersions
+        .find((v) => v.version === course.activeSyllabusVersion)
+        ?.inconsistencies.filter((i) => !i.resolved).length ?? 0;
+    return {
+      course,
+      activeStudentsCount: snap?.activeEnrolledCount ?? 0,
+      assessmentsCount: Object.values(academicState.assessments).filter((a) => a.courseId === course.id).length,
+      closBelowTargetCount:
+        snap?.cloSummaries.filter((c) => c.statusCode === 'below_target').length ?? 0,
+      closMissingEvidenceCount:
+        snap?.cloSummaries.filter(
+          (c) => c.statusCode === 'taught_not_assessed' || c.statusCode === 'evidence_incomplete'
+        ).length ?? 0,
+      openInconsistenciesCount: openInc,
+    };
+  });
+}
+
+export function getCourseAnalytics(
+  courseId: string,
+  publishedOnly = false
+): CourseAnalyticsSnapshot | null {
+  const course = academicState.courses[courseId];
+  if (!course) return null;
+  const enrolments = academicState.enrolments.filter((e) => e.courseId === courseId);
+  const assessments = Object.values(academicState.assessments).filter((a) => a.courseId === courseId);
+  const grades = Object.values(academicState.grades).filter((g) => g.courseId === courseId);
+  const rubrics = Object.values(academicState.rubrics).filter((r) => r.courseId === courseId);
+  const rubricEvaluations = Object.values(academicState.rubricEvaluations).filter(
+    (ev) => ev.courseId === courseId
+  );
+
+  return computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: academicState.studentsByUserId,
+    assessments,
+    grades,
+    rubrics,
+    rubricEvaluations,
+    publishedOnly,
+  });
+}
+
+export function getFullCourseBundleForProfessor(courseId: string, professorUid: string) {
+  const course = academicState.courses[courseId];
+  if (!course || !canProfessorAccessCourse(course, professorUid)) return null;
+
+  const enrolments = academicState.enrolments.filter((e) => e.courseId === courseId);
+  const students = enrolments
+    .map((e) => academicState.studentsByUserId[e.studentUserId])
+    .filter((s): s is StudentProfile => Boolean(s));
+  const assessments = Object.values(academicState.assessments)
+    .filter((a) => a.courseId === courseId)
+    .sort((a, b) => a.academicWeek - b.academicWeek);
+  const grades = Object.values(academicState.grades).filter((g) => g.courseId === courseId);
+  const rubrics = Object.values(academicState.rubrics).filter((r) => r.courseId === courseId);
+  const rubricEvaluations = Object.values(academicState.rubricEvaluations).filter(
+    (ev) => ev.courseId === courseId
+  );
+  const gradeImports = academicState.gradeImports.filter((i) => i.courseId === courseId);
+  const gradeRevisions = academicState.gradeRevisions
+    .filter((r) => r.courseId === courseId)
+    .slice(0, 60);
+  const auditLogs = academicState.auditLogs
+    .filter((l) => l.courseId === courseId)
+    .slice(0, 60);
+  const analytics = getCourseAnalytics(courseId, false)!;
+
+  return {
+    course,
+    enrolments,
+    students,
+    assessments,
+    grades,
+    rubrics,
+    rubricEvaluations,
+    gradeImports,
+    gradeRevisions,
+    auditLogs,
+    analytics,
+  };
+}
+
+export function createCourseRecord(params: {
+  ownerId: string;
+  ownerName: string;
+  courseInput: Omit<
+    CourseRecord,
+    'id' | 'ownerId' | 'ownerName' | 'createdAt' | 'updatedAt' | 'linkedLiveSessionIds' | 'interventions'
+  >;
+  initialAssessments?: Array<{
+    name: string;
+    type: CourseAssessment['type'];
+    academicWeek: number;
+    intendedCloIds: string[];
+    courseWeightPercent: number | null;
+    notes?: string;
+  }>;
+}): CourseRecord {
+  const now = new Date().toISOString();
+  const courseId = `course-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const course: CourseRecord = {
+    ...params.courseInput,
+    id: courseId,
+    ownerId: params.ownerId,
+    ownerName: params.ownerName,
+    linkedLiveSessionIds: [],
+    interventions: [],
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  academicState.courses[courseId] = course;
+
+  if (params.initialAssessments && params.initialAssessments.length > 0) {
+    params.initialAssessments.forEach((a, idx) => {
+      const aid = `ass-${Date.now()}-${idx + 1}`;
+      academicState.assessments[aid] = {
+        id: aid,
+        courseId,
+        version: 1,
+        name: a.name,
+        type: a.type,
+        academicWeek: a.academicWeek,
+        chapterIds: [],
+        intendedCloIds: a.intendedCloIds,
+        maxMarks: null,
+        courseWeightPercent: a.courseWeightPercent,
+        status: 'scheduled',
+        releaseStatus: 'draft',
+        isDemonstrationData: false,
+        items: [],
+        alignmentAlerts: [],
+        notes: a.notes,
+        createdAt: now,
+        updatedAt: now,
+      };
+    });
+  }
+
+  appendAuditLog({
+    courseId,
+    category: 'syllabus',
+    actorUid: params.ownerId,
+    actorName: params.ownerName,
+    summary: `Created course ${course.courseCode} — ${course.courseTitle} (${course.academicTerm}).`,
+  });
+  persistState();
+  return course;
+}
+
+export function updateCourseRecord(
+  courseId: string,
+  professorUid: string,
+  professorName: string,
+  patch: Partial<CourseRecord>,
+  auditCategory: AuditLogEntry['category'] = 'syllabus',
+  auditSummary = 'Updated course configuration.'
+): CourseRecord | null {
+  const existing = academicState.courses[courseId];
+  if (!existing || !canProfessorMutateCourse(existing, professorUid)) return null;
+
+  const updated: CourseRecord = {
+    ...existing,
+    ...patch,
+    id: existing.id,
+    ownerId: existing.ownerId,
+    createdAt: existing.createdAt,
+    updatedAt: new Date().toISOString(),
+  };
+  academicState.courses[courseId] = updated;
+  appendAuditLog({
+    courseId,
+    category: auditCategory,
+    actorUid: professorUid,
+    actorName: professorName,
+    summary: auditSummary,
+  });
+  persistState();
+  return updated;
+}
+
+// --- Student Roster Management & Excel Import ---
+export function enrollSingleStudent(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  groupName?: string;
+}): { ok: true; student: StudentProfile; enrolment: CourseEnrolment } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Course not found or access denied.' };
+  }
+  const cleanSid = params.studentId.trim();
+  if (!cleanSid) return { ok: false, error: 'Student ID is required.' };
+
+  // Reuse consistent student identity across courses in the same institution
+  let student = Object.values(academicState.studentsByUserId).find(
+    (s) => s.institutionId === course.institutionId && s.studentId === cleanSid
+  );
+  if (!student) {
+    const userId = `stu-${course.institutionId.replace(/[^a-zA-Z0-9]/g, '')}-${cleanSid.replace(/[^a-zA-Z0-9]/g, '')}-${crypto.randomBytes(2).toString('hex')}`;
+    student = {
+      userId,
+      institutionId: course.institutionId,
+      studentId: cleanSid, // Preserved as string (including leading zeros)
+      firstName: params.firstName.trim(),
+      lastName: params.lastName.trim(),
+      email: params.email?.trim() || undefined,
+      isSyntheticDemo: course.isDemonstrationCourse,
+    };
+    academicState.studentsByUserId[userId] = student;
+    ensureStudentCredential(userId);
+  }
+
+  const dup = academicState.enrolments.find(
+    (e) => e.courseId === course.id && e.studentUserId === student!.userId
+  );
+  if (dup) {
+    return { ok: false, error: `Student ID ${cleanSid} is already enrolled in ${course.courseCode}.` };
+  }
+
+  const enrolment: CourseEnrolment = {
+    id: `enr-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    courseId: course.id,
+    studentUserId: student.userId,
+    studentId: student.studentId,
+    status: 'active',
+    enrolledAt: new Date().toISOString(),
+    groupName: params.groupName?.trim() || undefined,
+  };
+  academicState.enrolments.push(enrolment);
+  persistState();
+  return { ok: true, student, enrolment };
+}
+
+export function updateEnrolmentStatus(params: {
+  courseId: string;
+  enrolmentId: string;
+  professorUid: string;
+  status: CourseEnrolment['status'];
+  groupName?: string;
+}): CourseEnrolment | null {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) return null;
+  const enrol = academicState.enrolments.find(
+    (e) => e.id === params.enrolmentId && e.courseId === params.courseId
+  );
+  if (!enrol) return null;
+  enrol.status = params.status;
+  enrol.withdrawnAt = params.status === 'withdrawn' ? new Date().toISOString() : null;
+  if (params.groupName !== undefined) {
+    enrol.groupName = params.groupName.trim() || undefined;
+  }
+  persistState();
+  return enrol;
+}
+
+export function generateRosterTemplateXlsx(): Buffer {
+  const ws = XLSX.utils.aoa_to_sheet([
+    ['Student_ID', 'First_Name', 'Last_Name', 'Institutional_Email', 'Project_Group'],
+    ['002026101', 'Maya', 'Example', 'maya.example@students.demo', 'Team Alpha'],
+    ['002026102', 'Rami', 'Example', 'rami.example@students.demo', 'Team Alpha'],
+  ]);
+  // Force text format on Student_ID column to preserve leading zeros
+  ws['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 30 }, { wch: 16 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Student_Roster');
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+export interface RosterImportPreviewRow {
+  rowNumber: number;
+  studentId: string;
+  firstName: string;
+  lastName: string;
+  email?: string;
+  groupName?: string;
+  status: 'valid' | 'duplicate_in_file' | 'already_enrolled' | 'error';
+  issue?: string;
+}
+
+export function previewRosterImport(courseId: string, fileBuffer: Buffer): {
+  rows: RosterImportPreviewRow[];
+  validCount: number;
+  errorCount: number;
+  duplicateCount: number;
+} {
+  const wb = XLSX.read(fileBuffer, { type: 'buffer', raw: false });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+
+  const existingIds = new Set(
+    academicState.enrolments.filter((e) => e.courseId === courseId).map((e) => e.studentId)
+  );
+  const seenInFile = new Set<string>();
+  const rows: RosterImportPreviewRow[] = [];
+
+  rawRows.forEach((r, idx) => {
+    const getField = (candidates: string[]) => {
+      for (const key of Object.keys(r)) {
+        const norm = key.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (candidates.includes(norm)) return String(r[key] ?? '').trim();
+      }
+      return '';
+    };
+
+    const studentId = getField(['studentid', 'id', 'universityid', 'matricule']);
+    const firstName = getField(['firstname', 'first', 'givenname']);
+    const lastName = getField(['lastname', 'last', 'surname', 'familyname']);
+    const email = getField(['institutionalemail', 'email']);
+    const groupName = getField(['projectgroup', 'group', 'team']);
+
+    if (!studentId) {
+      rows.push({
+        rowNumber: idx + 2,
+        studentId,
+        firstName,
+        lastName,
+        email,
+        groupName,
+        status: 'error',
+        issue: 'Missing Student_ID',
+      });
+      return;
+    }
+    if (!firstName || !lastName) {
+      rows.push({
+        rowNumber: idx + 2,
+        studentId,
+        firstName,
+        lastName,
+        email,
+        groupName,
+        status: 'error',
+        issue: 'Missing first name or last name',
+      });
+      return;
+    }
+    if (seenInFile.has(studentId)) {
+      rows.push({
+        rowNumber: idx + 2,
+        studentId,
+        firstName,
+        lastName,
+        email,
+        groupName,
+        status: 'duplicate_in_file',
+        issue: `Duplicate Student_ID "${studentId}" in uploaded spreadsheet`,
+      });
+      return;
+    }
+    seenInFile.add(studentId);
+    if (existingIds.has(studentId)) {
+      rows.push({
+        rowNumber: idx + 2,
+        studentId,
+        firstName,
+        lastName,
+        email,
+        groupName,
+        status: 'already_enrolled',
+        issue: 'Already enrolled in this course',
+      });
+      return;
+    }
+
+    rows.push({
+      rowNumber: idx + 2,
+      studentId,
+      firstName,
+      lastName,
+      email: email || undefined,
+      groupName: groupName || undefined,
+      status: 'valid',
+    });
+  });
+
+  return {
+    rows,
+    validCount: rows.filter((r) => r.status === 'valid').length,
+    errorCount: rows.filter((r) => r.status === 'error').length,
+    duplicateCount: rows.filter(
+      (r) => r.status === 'duplicate_in_file' || r.status === 'already_enrolled'
+    ).length,
+  };
+}
+
+// --- Assessment & Gradebook Management ---
+export function createOrUpdateAssessment(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  assessment: Partial<CourseAssessment> & { id?: string; name: string };
+}): { ok: true; assessment: CourseAssessment } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Course not found or access denied.' };
+  }
+
+  // Validate item outcome allocations to prevent double counting
+  for (const item of params.assessment.items ?? []) {
+    const check = validateItemMappingAllocation(item);
+    if (!check.valid) {
+      return { ok: false, error: check.error || 'Invalid outcome mark allocation.' };
+    }
+  }
+
+  const now = new Date().toISOString();
+  const existing = params.assessment.id ? academicState.assessments[params.assessment.id] : undefined;
+
+  const items = params.assessment.items ?? existing?.items ?? [];
+  const computedMax = items.reduce((s, i) => s + (i.maxMarks ?? 0), 0);
+
+  const saved: CourseAssessment = existing
+    ? {
+        ...existing,
+        ...params.assessment,
+        id: existing.id,
+        courseId: existing.courseId,
+        version: existing.version + (params.assessment.items ? 1 : 0),
+        maxMarks: computedMax > 0 ? computedMax : (params.assessment.maxMarks ?? existing.maxMarks),
+        updatedAt: now,
+      }
+    : {
+        id: `ass-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+        courseId: course.id,
+        version: 1,
+        name: params.assessment.name.trim(),
+        type: params.assessment.type ?? 'test',
+        academicWeek: params.assessment.academicWeek ?? course.currentWeek,
+        plannedDate: params.assessment.plannedDate ?? null,
+        actualDate: params.assessment.actualDate ?? null,
+        chapterIds: params.assessment.chapterIds ?? [],
+        intendedCloIds: params.assessment.intendedCloIds ?? [],
+        maxMarks: computedMax > 0 ? computedMax : (params.assessment.maxMarks ?? null),
+        courseWeightPercent: params.assessment.courseWeightPercent ?? null,
+        status: params.assessment.status ?? 'draft',
+        releaseStatus: params.assessment.releaseStatus ?? 'draft',
+        isDemonstrationData: Boolean(params.assessment.isDemonstrationData),
+        sourceDocument: params.assessment.sourceDocument ?? null,
+        items,
+        alignmentAlerts: params.assessment.alignmentAlerts ?? [],
+        rubricId: params.assessment.rubricId ?? null,
+        notes: params.assessment.notes,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+  academicState.assessments[saved.id] = saved;
+  appendAuditLog({
+    courseId: course.id,
+    category: 'assessment_mapping',
+    actorUid: params.professorUid,
+    actorName: params.professorName,
+    summary: `${existing ? 'Updated' : 'Created'} assessment "${saved.name}" (v${saved.version}).`,
+  });
+  persistState();
+  return { ok: true, assessment: saved };
+}
+
+export function saveGradesBatch(params: {
+  courseId: string;
+  assessmentId: string;
+  professorUid: string;
+  professorName: string;
+  updates: Array<{
+    studentUserId: string;
+    itemMarks: Record<string, { status: GradeValueStatus; earnedMarks: number | null; comment?: string }>;
+    overallComment?: string;
+  }>;
+  reason?: string;
+}): { ok: true; updatedCount: number; revisionsLogged: number } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  const assessment = academicState.assessments[params.assessmentId];
+  if (!course || !assessment || assessment.courseId !== course.id || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Assessment not found or access denied.' };
+  }
+
+  const itemById = new Map(assessment.items.map((i) => [i.id, i]));
+  const now = new Date().toISOString();
+  let revisionsLogged = 0;
+
+  for (const upd of params.updates) {
+    const enrol = academicState.enrolments.find(
+      (e) => e.courseId === course.id && e.studentUserId === upd.studentUserId
+    );
+    if (!enrol) continue;
+
+    const key = `${assessment.id}::${upd.studentUserId}`;
+    const existing = academicState.grades[key];
+    const nextItemMarks: StudentAssessmentGrade['itemMarks'] = { ...(existing?.itemMarks ?? {}) };
+
+    for (const [itemId, incomingMark] of Object.entries(upd.itemMarks)) {
+      const item = itemById.get(itemId);
+      if (!item) continue;
+      if (
+        incomingMark.status === 'valid' &&
+        (typeof incomingMark.earnedMarks !== 'number' ||
+          !Number.isFinite(incomingMark.earnedMarks) ||
+          incomingMark.earnedMarks < 0 ||
+          (item.maxMarks !== null && incomingMark.earnedMarks > item.maxMarks))
+      ) {
+        return {
+          ok: false,
+          error: `Invalid mark (${incomingMark.earnedMarks}) on ${item.numberLabel} for student ${enrol.studentId}. Maximum is ${item.maxMarks}.`,
+        };
+      }
+
+      const normalizedMark = {
+        itemId,
+        status: incomingMark.status,
+        earnedMarks:
+          incomingMark.status === 'zero'
+            ? 0
+            : incomingMark.status === 'valid'
+              ? incomingMark.earnedMarks
+              : null,
+        comment: incomingMark.comment,
+      };
+
+      const prev = existing?.itemMarks[itemId];
+      if (!prev || prev.status !== normalizedMark.status || prev.earnedMarks !== normalizedMark.earnedMarks) {
+        academicState.gradeRevisions.unshift({
+          id: `rev-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+          courseId: course.id,
+          assessmentId: assessment.id,
+          studentUserId: upd.studentUserId,
+          itemId,
+          previousStatus: prev?.status ?? null,
+          previousMarks: prev?.earnedMarks ?? null,
+          newStatus: normalizedMark.status,
+          newMarks: normalizedMark.earnedMarks,
+          reason: params.reason,
+          changedBy: params.professorName,
+          changedAt: now,
+        });
+        revisionsLogged += 1;
+      }
+
+      nextItemMarks[itemId] = normalizedMark;
+    }
+
+    academicState.grades[key] = {
+      id: existing?.id ?? `grade-${assessment.id}-${enrol.studentId}`,
+      courseId: course.id,
+      assessmentId: assessment.id,
+      assessmentVersion: assessment.version,
+      studentUserId: upd.studentUserId,
+      studentId: enrol.studentId,
+      itemMarks: nextItemMarks,
+      overallComment:
+        upd.overallComment !== undefined ? upd.overallComment : existing?.overallComment,
+      updatedAt: now,
+      updatedBy: params.professorUid,
+    };
+  }
+
+  if (assessment.status === 'draft' || assessment.status === 'scheduled') {
+    assessment.status = 'graded';
+    assessment.updatedAt = now;
+  }
+
+  appendAuditLog({
+    courseId: course.id,
+    category: 'grade_change',
+    actorUid: params.professorUid,
+    actorName: params.professorName,
+    summary: `Saved exercise-level grades for "${assessment.name}" (${revisionsLogged} mark revisions logged).`,
+  });
+  persistState();
+  return { ok: true, updatedCount: params.updates.length, revisionsLogged };
+}
+
+export function setAssessmentReleaseStatus(params: {
+  courseId: string;
+  assessmentId: string;
+  professorUid: string;
+  professorName: string;
+  releaseStatus: 'draft' | 'published';
+}): CourseAssessment | null {
+  const course = academicState.courses[params.courseId];
+  const assessment = academicState.assessments[params.assessmentId];
+  if (!course || !assessment || assessment.courseId !== course.id || !canProfessorMutateCourse(course, params.professorUid)) {
+    return null;
+  }
+  const now = new Date().toISOString();
+  assessment.releaseStatus = params.releaseStatus;
+  assessment.publishedAt = params.releaseStatus === 'published' ? now : null;
+  assessment.updatedAt = now;
+  appendAuditLog({
+    courseId: course.id,
+    category: 'grade_publish',
+    actorUid: params.professorUid,
+    actorName: params.professorName,
+    summary:
+      params.releaseStatus === 'published'
+        ? `Published grades for "${assessment.name}" to enrolled students.`
+        : `Returned "${assessment.name}" grades to private draft status.`,
+  });
+  persistState();
+  return assessment;
+}
+
+// --- Excel Gradebook Template, Preview, Commit & Export ---
+export function generateAssessmentGradeTemplateXlsx(courseId: string, assessmentId: string): Buffer | null {
+  const course = academicState.courses[courseId];
+  const assessment = academicState.assessments[assessmentId];
+  if (!course || !assessment || assessment.courseId !== courseId) return null;
+
+  const enrolments = academicState.enrolments.filter(
+    (e) => e.courseId === courseId && e.status === 'active'
+  );
+
+  const header = [
+    'Student_ID',
+    'Student_Name',
+    ...assessment.items.map((it) => `${it.numberLabel} (/${it.maxMarks ?? '?'}) [${it.id}]`),
+    'Total',
+  ];
+
+  const rows = enrolments.map((e) => {
+    const stu = academicState.studentsByUserId[e.studentUserId];
+    const existingGrade = academicState.grades[`${assessmentId}::${e.studentUserId}`];
+    const marks = assessment.items.map((it) => {
+      const m = existingGrade?.itemMarks[it.id];
+      if (!m || m.status === 'not_graded') return '';
+      if (m.status === 'absent') return 'ABSENT';
+      if (m.status === 'exempt') return 'EXEMPT';
+      if (m.status === 'zero') return 0;
+      return m.earnedMarks ?? '';
+    });
+    const numericSum = marks.reduce<number>(
+      (acc, val) => (typeof val === 'number' ? acc + val : acc),
+      0
+    );
+    return [
+      e.studentId,
+      stu ? `${stu.firstName} ${stu.lastName}` : e.studentId,
+      ...marks,
+      marks.some((v) => typeof v === 'number') ? numericSum : '',
+    ];
+  });
+
+  const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  ws['!cols'] = [{ wch: 15 }, { wch: 24 }, ...assessment.items.map(() => ({ wch: 22 })), { wch: 10 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Grades');
+
+  const metaSheet = XLSX.utils.aoa_to_sheet([
+    ['Item_ID', 'Number_Label', 'Title', 'Max_Marks', 'Assessment_ID', 'Assessment_Version'],
+    ...assessment.items.map((it) => [
+      it.id,
+      it.numberLabel,
+      it.title,
+      it.maxMarks ?? '',
+      assessment.id,
+      assessment.version,
+    ]),
+  ]);
+  XLSX.utils.book_append_sheet(wb, metaSheet, 'Item_Metadata');
+
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+export interface GradeImportPreviewRow {
+  rowNumber: number;
+  studentId: string;
+  studentUserId: string | null;
+  studentName: string;
+  parsedMarks: Record<string, { status: GradeValueStatus; earnedMarks: number | null }>;
+  calculatedTotal: number | null;
+  suppliedTotal: number | null;
+  totalMismatch: boolean;
+  wouldOverwriteExisting: boolean;
+  status: 'valid' | 'warning_overwrite' | 'unknown_student' | 'duplicate_row' | 'invalid';
+  issues: string[];
+}
+
+export function previewGradeImport(params: {
+  courseId: string;
+  assessmentId: string;
+  fileBuffer: Buffer;
+}): {
+  matchedColumns: Array<{ columnHeader: string; itemId: string; itemLabel: string; maxMarks: number | null }>;
+  unmatchedColumns: string[];
+  rows: GradeImportPreviewRow[];
+  missingEnrolledStudents: Array<{ studentId: string; fullName: string }>;
+  hasOverwriteConflicts: boolean;
+} | null {
+  const assessment = academicState.assessments[params.assessmentId];
+  if (!assessment || assessment.courseId !== params.courseId) return null;
+
+  const wb = XLSX.read(params.fileBuffer, { type: 'buffer', raw: false });
+  const sheet = wb.Sheets[wb.SheetNames[0]];
+  const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+  const headers = rawRows.length > 0 ? Object.keys(rawRows[0]) : [];
+
+  const matchedColumns: Array<{ columnHeader: string; itemId: string; itemLabel: string; maxMarks: number | null }> = [];
+  const unmatchedColumns: string[] = [];
+  let studentIdCol = '';
+  let totalCol = '';
+
+  for (const h of headers) {
+    const norm = h.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (['studentid', 'id', 'universityid', 'matricule'].includes(norm)) {
+      studentIdCol = h;
+      continue;
+    }
+    if (['studentname', 'name', 'fullname'].includes(norm)) {
+      continue;
+    }
+    if (['total', 'totalmarks', 'score'].includes(norm)) {
+      totalCol = h;
+      continue;
+    }
+
+    // Match by stable [itemId] token first, then by exact numberLabel
+    const bracketMatch = h.match(/\[([^\]]+)\]/);
+    const byId = bracketMatch ? assessment.items.find((it) => it.id === bracketMatch[1]) : undefined;
+    const byLabel =
+      byId ||
+      assessment.items.find((it) => {
+        const cleanIt = it.numberLabel.toLowerCase().replace(/[^a-z0-9]/g, '');
+        return norm === cleanIt || norm.startsWith(cleanIt);
+      });
+
+    if (byLabel) {
+      matchedColumns.push({
+        columnHeader: h,
+        itemId: byLabel.id,
+        itemLabel: byLabel.numberLabel,
+        maxMarks: byLabel.maxMarks,
+      });
+    } else {
+      unmatchedColumns.push(h);
+    }
+  }
+
+  const courseEnrolments = academicState.enrolments.filter((e) => e.courseId === params.courseId);
+  const enrolBySid = new Map(courseEnrolments.map((e) => [e.studentId, e]));
+  const seenSids = new Set<string>();
+  const rows: GradeImportPreviewRow[] = [];
+  let hasOverwriteConflicts = false;
+
+  rawRows.forEach((rawRow, idx) => {
+    const sid = studentIdCol ? String(rawRow[studentIdCol] ?? '').trim() : '';
+    const enrol = enrolBySid.get(sid);
+    const stu = enrol ? academicState.studentsByUserId[enrol.studentUserId] : undefined;
+    const issues: string[] = [];
+    const parsedMarks: Record<string, { status: GradeValueStatus; earnedMarks: number | null }> = {};
+
+    if (!sid) {
+      issues.push('Missing Student_ID');
+    } else if (seenSids.has(sid)) {
+      issues.push(`Duplicate row for Student_ID ${sid}`);
+    } else if (!enrol) {
+      issues.push(`Unknown Student_ID "${sid}" — not enrolled in this course`);
+    }
+    if (sid) seenSids.add(sid);
+
+    let calcSum = 0;
+    let anyNum = false;
+    let invalidCell = false;
+
+    for (const col of matchedColumns) {
+      const rawVal = String(rawRow[col.columnHeader] ?? '').trim();
+      const upper = rawVal.toUpperCase();
+      if (rawVal === '' || upper === 'NG' || upper === 'NOT_GRADED') {
+        parsedMarks[col.itemId] = { status: 'not_graded', earnedMarks: null };
+      } else if (upper === 'ABS' || upper === 'ABSENT') {
+        parsedMarks[col.itemId] = { status: 'absent', earnedMarks: null };
+      } else if (upper === 'EX' || upper === 'EXEMPT') {
+        parsedMarks[col.itemId] = { status: 'exempt', earnedMarks: null };
+      } else {
+        const num = Number(rawVal);
+        if (!Number.isFinite(num) || num < 0) {
+          invalidCell = true;
+          issues.push(`${col.itemLabel}: invalid mark "${rawVal}"`);
+        } else if (col.maxMarks !== null && num > col.maxMarks) {
+          invalidCell = true;
+          issues.push(`${col.itemLabel}: ${num} exceeds maximum (${col.maxMarks})`);
+        } else if (num === 0) {
+          parsedMarks[col.itemId] = { status: 'zero', earnedMarks: 0 };
+          anyNum = true;
+        } else {
+          parsedMarks[col.itemId] = { status: 'valid', earnedMarks: num };
+          calcSum += num;
+          anyNum = true;
+        }
+      }
+    }
+
+    const suppliedRaw = totalCol ? String(rawRow[totalCol] ?? '').trim() : '';
+    const suppliedTotal =
+      suppliedRaw !== '' && Number.isFinite(Number(suppliedRaw)) ? Number(suppliedRaw) : null;
+    const calculatedTotal = anyNum ? calcSum : null;
+    const totalMismatch =
+      suppliedTotal !== null &&
+      calculatedTotal !== null &&
+      Math.abs(suppliedTotal - calculatedTotal) > 0.05;
+    if (totalMismatch) {
+      issues.push(
+        `Supplied Total (${suppliedTotal}) differs from recalculated sum (${calculatedTotal}). ConceptLens uses recalculated exercise marks.`
+      );
+    }
+
+    const existingGrade = enrol
+      ? academicState.grades[`${params.assessmentId}::${enrol.studentUserId}`]
+      : undefined;
+    let wouldOverwriteExisting = false;
+    if (existingGrade) {
+      for (const [itemId, nextM] of Object.entries(parsedMarks)) {
+        const prev = existingGrade.itemMarks[itemId];
+        if (
+          prev &&
+          prev.status !== 'not_graded' &&
+          (prev.status !== nextM.status || prev.earnedMarks !== nextM.earnedMarks)
+        ) {
+          wouldOverwriteExisting = true;
+        }
+      }
+    }
+    if (wouldOverwriteExisting) hasOverwriteConflicts = true;
+
+    let status: GradeImportPreviewRow['status'] = 'valid';
+    if (!sid || invalidCell) status = 'invalid';
+    else if (issues.some((x) => x.startsWith('Duplicate'))) status = 'duplicate_row';
+    else if (!enrol) status = 'unknown_student';
+    else if (wouldOverwriteExisting) status = 'warning_overwrite';
+
+    rows.push({
+      rowNumber: idx + 2,
+      studentId: sid,
+      studentUserId: enrol?.studentUserId ?? null,
+      studentName: stu ? `${stu.firstName} ${stu.lastName}` : sid || '(Unknown)',
+      parsedMarks,
+      calculatedTotal,
+      suppliedTotal,
+      totalMismatch,
+      wouldOverwriteExisting,
+      status,
+      issues,
+    });
+  });
+
+  const missingEnrolledStudents = courseEnrolments
+    .filter((e) => e.status === 'active' && !seenSids.has(e.studentId))
+    .map((e) => {
+      const s = academicState.studentsByUserId[e.studentUserId];
+      return {
+        studentId: e.studentId,
+        fullName: s ? `${s.firstName} ${s.lastName}` : e.studentId,
+      };
+    });
+
+  return {
+    matchedColumns,
+    unmatchedColumns,
+    rows,
+    missingEnrolledStudents,
+    hasOverwriteConflicts,
+  };
+}
+
+export function commitGradeImport(params: {
+  courseId: string;
+  assessmentId: string;
+  professorUid: string;
+  professorName: string;
+  fileName: string;
+  rows: GradeImportPreviewRow[];
+  allowOverwriteExisting: boolean;
+}): { ok: true; importAudit: GradeImportAudit } | { ok: false; error: string } {
+  const assessment = academicState.assessments[params.assessmentId];
+  if (!assessment || assessment.courseId !== params.courseId) {
+    return { ok: false, error: 'Assessment not found.' };
+  }
+
+  const eligibleRows = params.rows.filter(
+    (r) => r.studentUserId && (r.status === 'valid' || (r.status === 'warning_overwrite' && params.allowOverwriteExisting))
+  );
+  if (eligibleRows.length === 0) {
+    return {
+      ok: false,
+      error: params.allowOverwriteExisting
+        ? 'No valid student rows available to import.'
+        : 'Existing grades would be overwritten. Confirm overwrite permission before committing.',
+    };
+  }
+
+  const result = saveGradesBatch({
+    courseId: params.courseId,
+    assessmentId: params.assessmentId,
+    professorUid: params.professorUid,
+    professorName: params.professorName,
+    updates: eligibleRows.map((r) => ({
+      studentUserId: r.studentUserId!,
+      itemMarks: r.parsedMarks,
+    })),
+    reason: `Excel/CSV import from ${params.fileName}`,
+  });
+
+  if (!result.ok) return result;
+
+  const audit: GradeImportAudit = {
+    id: `imp-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`,
+    courseId: params.courseId,
+    assessmentId: params.assessmentId,
+    assessmentVersion: assessment.version,
+    fileName: params.fileName,
+    importedBy: params.professorName,
+    importedAt: new Date().toISOString(),
+    recordsImported: eligibleRows.length,
+    overwrittenCells: result.revisionsLogged,
+    summary: `Imported ${eligibleRows.length} student rows (${result.revisionsLogged} updated exercise marks).`,
+  };
+  academicState.gradeImports.unshift(audit);
+  persistState();
+  return { ok: true, importAudit: audit };
+}
+
+// --- Rubric Management ---
+export function saveRubric(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  rubric: AssessmentRubric;
+}): AssessmentRubric | null {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) return null;
+  const saved: AssessmentRubric = {
+    ...params.rubric,
+    courseId: course.id,
+    updatedAt: new Date().toISOString(),
+  };
+  academicState.rubrics[saved.id] = saved;
+  const ass = academicState.assessments[saved.assessmentId];
+  if (ass) {
+    ass.rubricId = saved.id;
+  }
+  appendAuditLog({
+    courseId: course.id,
+    category: 'rubric',
+    actorUid: params.professorUid,
+    actorName: params.professorName,
+    summary: `Saved rubric "${saved.name}" (${saved.approvalStatus}).`,
+  });
+  persistState();
+  return saved;
+}
+
+export function saveRubricEvaluation(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  evaluation: RubricEvaluationRecord;
+}): RubricEvaluationRecord | null {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) return null;
+  const saved: RubricEvaluationRecord = {
+    ...params.evaluation,
+    courseId: course.id,
+    evaluatedBy: params.professorName,
+    updatedAt: new Date().toISOString(),
+  };
+  academicState.rubricEvaluations[saved.id] = saved;
+  appendAuditLog({
+    courseId: course.id,
+    category: 'rubric',
+    actorUid: params.professorUid,
+    actorName: params.professorName,
+    summary: `Updated rubric evaluation (${saved.targetType === 'group' ? saved.groupName : saved.studentUserId}).`,
+  });
+  persistState();
+  return saved;
+}
+
+// --- Link Live Diagnostic Session to Course ---
+export function linkLiveSessionToCourse(courseId: string, professorUid: string, sessionId: string): boolean {
+  const course = academicState.courses[courseId];
+  if (!course || !canProfessorMutateCourse(course, professorUid)) return false;
+  if (!course.linkedLiveSessionIds.includes(sessionId)) {
+    course.linkedLiveSessionIds.push(sessionId);
+    persistState();
+  }
+  return true;
+}
+
+// --- Report Excel Export (Supports Anonymized / Aggregate-Only Mode) ---
+export function exportCourseReportXlsx(params: {
+  courseId: string;
+  anonymized: boolean;
+}): Buffer | null {
+  const course = academicState.courses[params.courseId];
+  const analytics = getCourseAnalytics(params.courseId, false);
+  if (!course || !analytics) return null;
+
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: Course Overview & Policy
+  const overviewSheet = XLSX.utils.aoa_to_sheet([
+    ['ConceptLens — Course Assessment Report'],
+    ['Generated At', analytics.computedAt],
+    ['Course', `${course.courseCode} — ${course.courseTitle}`],
+    ['Institution', `${course.institutionName} / ${course.faculty} / ${course.department}`],
+    ['Term', `${course.academicTerm} (${course.academicYear})`],
+    ['Professor', course.ownerName],
+    ['Active Enrolled Students', analytics.activeEnrolledCount],
+    ['Withdrawn Students (excluded from attainment)', analytics.withdrawnCount],
+    ['Individual Achievement Threshold', course.attainmentPolicy.individualThresholdPercent !== null ? `${course.attainmentPolicy.individualThresholdPercent}%` : 'Not configured'],
+    ['Cohort Attainment Target', course.attainmentPolicy.cohortTargetPercent !== null ? `${course.attainmentPolicy.cohortTargetPercent}%` : 'Not configured'],
+    ['Aggregation Methodology', course.attainmentPolicy.aggregationMethod],
+    ['Programme Outcome Formula', course.attainmentPolicy.programmeAggregationConfigured ? 'Configured' : 'Not configured — course contribution only'],
+    ['Privacy Mode', params.anonymized ? 'Anonymized / Aggregate-Only' : 'Authorized Professor Internal Export'],
+  ]);
+  XLSX.utils.book_append_sheet(wb, overviewSheet, 'Course_Overview');
+
+  // Sheet 2: CLO Attainment
+  const cloSheet = XLSX.utils.aoa_to_sheet([
+    [
+      'CLO',
+      'Short Description',
+      'Official Wording',
+      'Teaching Coverage',
+      'Approved Assessment Items',
+      'Eligible Assessed',
+      'Absent',
+      'Meeting Latest Threshold',
+      'Latest Cohort Attainment (%)',
+      'Cumulative Cohort Attainment (%)',
+      'Target (%)',
+      'Status',
+    ],
+    ...analytics.cloSummaries.map((c) => [
+      c.cloCode,
+      c.shortDescription,
+      c.officialWording,
+      `${c.teachingCompletedChaptersCount}/${c.teachingTotalChaptersCount} (${c.teachingCoverageStatus})`,
+      c.assessmentCoverageCount,
+      c.eligibleAssessedCount,
+      c.studentsAbsentCount,
+      c.studentsMeetingLatestThreshold,
+      roundDisplay(c.latestCohortAttainmentPercent) ?? 'N/A',
+      roundDisplay(c.cumulativeCohortAttainmentPercent) ?? 'N/A',
+      c.cohortTargetPercent ?? 'N/A',
+      c.statusLabel,
+    ]),
+  ]);
+  XLSX.utils.book_append_sheet(wb, cloSheet, 'CLO_Attainment');
+
+  // Sheet 3: SO/PLO Course Contribution
+  const ploSheet = XLSX.utils.aoa_to_sheet([
+    ['Internal_ID', 'Group', 'Display_Code', 'Official_Wording', 'Linked_CLOs', 'Assessed_Linked_CLOs', 'Methodology_Status'],
+    ...analytics.programmeOutcomeContributions.map((p) => [
+      p.programmeOutcomeId,
+      p.groupName,
+      p.displayCode,
+      p.officialWording,
+      p.linkedCloIds.join(', '),
+      p.assessedLinkedCloCount,
+      p.statusBanner,
+    ]),
+  ]);
+  XLSX.utils.book_append_sheet(wb, ploSheet, 'PLO_Contribution');
+
+  // Sheet 4: Student Outcome Matrix (strictly anonymized if requested)
+  const stuRows = Object.values(analytics.studentSummaries)
+    .filter((s) => s.enrolmentStatus === 'active')
+    .map((s, idx) => [
+      params.anonymized ? `Student_${String(idx + 1).padStart(3, '0')}` : s.studentId,
+      ...(params.anonymized ? [] : [s.fullName]),
+      ...course.clos.map((c) => {
+        const sc = s.cloMap[c.id];
+        return sc && sc.latestPercent !== null ? `${roundDisplay(sc.latestPercent)}%` : 'Insufficient evidence';
+      }),
+    ]);
+
+  const stuHeader = [
+    params.anonymized ? 'Anonymized_Student' : 'Student_ID',
+    ...(params.anonymized ? [] : ['Student_Name']),
+    ...course.clos.map((c) => `${c.code} (Latest)`),
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([stuHeader, ...stuRows]), 'Student_CLO_Matrix');
+
+  return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+}
+
+// --- Strictly Isolated Student-Facing Queries (ZERO draft grades, ZERO peer data, ZERO private exams) ---
+export function listEnrolledCoursesForStudent(studentUserId: string) {
+  const studentEnrolments = academicState.enrolments.filter(
+    (e) => e.studentUserId === studentUserId && e.status === 'active'
+  );
+  return studentEnrolments
+    .map((enrol) => {
+      const course = academicState.courses[enrol.courseId];
+      if (!course) return null;
+      // STRICTLY publishedOnly = true
+      const snap = getCourseAnalytics(course.id, true);
+      const mySummary = snap?.studentSummaries[studentUserId];
+      if (!mySummary) return null;
+
+      const cloList = Object.values(mySummary.cloMap);
+      const metLatest = cloList.filter((c) => c.meetsThresholdOnLatest === true).length;
+      const belowLatest = cloList.filter((c) => c.meetsThresholdOnLatest === false).length;
+      const improved = cloList.filter(
+        (c) => c.improvementDeltaPoints !== null && c.improvementDeltaPoints >= 10
+      ).length;
+      const latestReleased =
+        mySummary.assessmentScores.length > 0
+          ? mySummary.assessmentScores[mySummary.assessmentScores.length - 1]
+          : null;
+
+      return {
+        courseId: course.id,
+        courseCode: course.courseCode,
+        courseTitle: course.courseTitle,
+        institutionName: course.institutionName,
+        academicTerm: course.academicTerm,
+        professorName: course.ownerName,
+        currentWeek: course.currentWeek,
+        totalWeeks: course.totalWeeks,
+        isDemonstrationCourse: course.isDemonstrationCourse,
+        latestReleasedAssessment: latestReleased,
+        closMetLatestCount: metLatest,
+        closBelowThresholdCount: belowLatest,
+        closImprovedCount: improved,
+        totalClosCount: course.clos.length,
+      };
+    })
+    .filter(Boolean);
+}
+
+export function getStudentCourseWorkspace(courseId: string, studentUserId: string) {
+  const enrol = academicState.enrolments.find(
+    (e) => e.courseId === courseId && e.studentUserId === studentUserId && e.status === 'active'
+  );
+  const course = academicState.courses[courseId];
+  if (!enrol || !course) return null;
+
+  // STRICTLY publishedOnly = true — students NEVER see draft assessments or unpublished grades
+  const publishedAnalytics = getCourseAnalytics(courseId, true);
+  const mySummary = publishedAnalytics?.studentSummaries[studentUserId];
+  if (!mySummary) return null;
+
+  const publishedAssessments = Object.values(academicState.assessments)
+    .filter((a) => a.courseId === courseId && a.releaseStatus === 'published')
+    .sort((a, b) => a.academicWeek - b.academicWeek);
+
+  const myPublishedResults = publishedAssessments.map((a) => {
+    const grade = academicState.grades[`${a.id}::${studentUserId}`];
+    const score = mySummary.assessmentScores.find((s) => s.assessmentId === a.id);
+    return {
+      assessmentId: a.id,
+      name: a.name,
+      type: a.type,
+      academicWeek: a.academicWeek,
+      actualDate: a.actualDate,
+      publishedAt: a.publishedAt,
+      earnedMarks: score?.earnedMarks ?? null,
+      maxMarks: score?.maxMarks ?? a.maxMarks ?? 0,
+      percent: score?.percent ?? null,
+      status: score?.status ?? 'not_graded',
+      overallComment: grade?.overallComment || null,
+      // Expose ONLY exercise labels/maxMarks/student's own marks & linked CLOs — NEVER private exam file URLs
+      items: a.items.map((it) => {
+        const m = grade?.itemMarks[it.id];
+        return {
+          itemId: it.id,
+          numberLabel: it.numberLabel,
+          title: it.title,
+          maxMarks: it.maxMarks,
+          status: m?.status ?? 'not_graded',
+          earnedMarks: m?.earnedMarks ?? null,
+          comment: m?.comment || null,
+          cloIds: it.outcomeMappings
+            .filter((om) => om.approvalStatus === 'professor_approved')
+            .map((om) => om.cloId),
+        };
+      }),
+    };
+  });
+
+  // Publicly scheduled upcoming assessments (titles & weeks only — zero draft marks or private files)
+  const upcomingSchedule = Object.values(academicState.assessments)
+    .filter((a) => a.courseId === courseId && a.academicWeek >= course.currentWeek)
+    .map((a) => ({
+      assessmentId: a.id,
+      name: a.name,
+      type: a.type,
+      academicWeek: a.academicWeek,
+      plannedDate: a.plannedDate,
+    }));
+
+  // Constructive Learning Gaps (strictly grounded in released results; NEVER fabricates misconceptions from low exam marks)
+  const learningGaps = Object.values(mySummary.cloMap)
+    .filter((c) => c.meetsThresholdOnLatest === false || c.hasInsufficientEvidence)
+    .map((c) => {
+      const chapters = course.chapters
+        .filter((ch) => ch.cloIds.includes(c.cloId))
+        .map((ch) => ({
+          id: ch.id,
+          chapterNumber: ch.chapterNumber,
+          title: ch.title,
+          weeks: `Weeks ${ch.startWeek}–${ch.endWeek}`,
+        }));
+      return {
+        cloId: c.cloId,
+        cloCode: c.cloCode,
+        shortDescription: c.shortDescription,
+        officialWording: c.officialWording,
+        type: c.hasInsufficientEvidence ? ('insufficient_evidence' as const) : ('below_threshold' as const),
+        latestPercent: c.latestPercent,
+        cumulativePercent: c.cumulativePercent,
+        improvementDeltaPoints: c.improvementDeltaPoints,
+        constructiveMessage: c.hasInsufficientEvidence
+          ? 'No released assessment evidence has been recorded for this outcome yet. This does not indicate poor performance.'
+          : `Your released results (${roundDisplay(c.latestPercent)}%) are currently below the course threshold (${course.attainmentPolicy.individualThresholdPercent}%). Revisiting the associated chapters and exercises may help strengthen this area. Note: paper examination marks indicate a performance gap, not a confirmed cognitive misconception.`,
+        chapters,
+        assessmentHistory: c.assessmentHistory,
+      };
+    });
+
+  return {
+    course: {
+      id: course.id,
+      courseCode: course.courseCode,
+      courseTitle: course.courseTitle,
+      institutionName: course.institutionName,
+      faculty: course.faculty,
+      department: course.department,
+      academicTerm: course.academicTerm,
+      ownerName: course.ownerName,
+      currentWeek: course.currentWeek,
+      totalWeeks: course.totalWeeks,
+      credits: course.credits,
+      textbook: course.textbook,
+      isDemonstrationCourse: course.isDemonstrationCourse,
+      demoDisclaimer: course.demoDisclaimer,
+      individualThresholdPercent: course.attainmentPolicy.individualThresholdPercent,
+      individualThresholdSource: course.attainmentPolicy.individualThresholdSource,
+      aggregationMethod: course.attainmentPolicy.aggregationMethod,
+      chapters: course.chapters.map((ch) => ({
+        id: ch.id,
+        chapterNumber: ch.chapterNumber,
+        title: ch.title,
+        startWeek: ch.startWeek,
+        endWeek: ch.endWeek,
+        cloIds: ch.cloIds,
+        status: ch.status,
+      })),
+    },
+    student: {
+      studentId: enrol.studentId,
+      fullName: mySummary.fullName,
+      groupName: enrol.groupName ?? null,
+    },
+    myResults: myPublishedResults,
+    myOutcomes: Object.values(mySummary.cloMap),
+    learningGaps,
+    upcomingSchedule,
+  };
+}

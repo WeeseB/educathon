@@ -1,0 +1,810 @@
+import express, { type Request, type Response, type Router } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
+import {
+  analyzeExaminationWithGemini,
+  extractRubricWithGemini,
+  extractSyllabusWithGemini,
+  generateCourseReportCommentaryWithGemini,
+} from './academicGemini';
+import {
+  appendAuditLog,
+  authenticateDemoProfessor,
+  authenticateStudentAccount,
+  commitGradeImport,
+  createCourseRecord,
+  createOrUpdateAssessment,
+  demoUniversityIdentityProvider,
+  enrollSingleStudent,
+  exportCourseReportXlsx,
+  generateAssessmentGradeTemplateXlsx,
+  generateRosterTemplateXlsx,
+  getCourseAnalytics,
+  getFullCourseBundleForProfessor,
+  getStudentCourseWorkspace,
+  issueDemoProfessorSession,
+  linkLiveSessionToCourse,
+  listCoursesForProfessor,
+  listDemoStudentProfiles,
+  listEnrolledCoursesForStudent,
+  previewGradeImport,
+  previewRosterImport,
+  saveGradesBatch,
+  saveRubric,
+  saveRubricEvaluation,
+  setAssessmentReleaseStatus,
+  updateCourseRecord,
+  updateEnrolmentStatus,
+  verifyStudentAccountToken,
+  type AuthenticatedStudentIdentity,
+} from './academicStore';
+import {
+  DEMO_PROFESSOR_EMAIL,
+  DEMO_STUDENT_PASSWORD,
+  MGT440_INSTITUTION_ID,
+} from '../src/data/mgt440Demo';
+
+const ALLOWED_DOC_MIMES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'text/plain',
+  'text/csv',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.ms-excel',
+  'application/octet-stream',
+]);
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB cap
+  fileFilter: (_req, file, cb) => {
+    const ext = file.originalname.toLowerCase();
+    const okExt =
+      ext.endsWith('.pdf') ||
+      ext.endsWith('.docx') ||
+      ext.endsWith('.xlsx') ||
+      ext.endsWith('.xls') ||
+      ext.endsWith('.csv') ||
+      ext.endsWith('.txt');
+    if (okExt || ALLOWED_DOC_MIMES.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('Unsupported file format. Upload PDF, DOCX, XLSX, CSV, or TXT.'));
+    }
+  },
+});
+
+export interface AcademicRouterDeps {
+  resolveTeacherAuth: (req: Request) => Promise<{ uid: string; isDemo: boolean; displayName?: string } | null>;
+  rateLimit: (
+    keyPrefix: string,
+    maxRequests: number,
+    windowMs: number
+  ) => express.RequestHandler;
+}
+
+export function createAcademicRouter(deps: AcademicRouterDeps): Router {
+  const router = express.Router();
+
+  function requireProfessor(
+    handler: (
+      req: Request,
+      res: Response,
+      prof: { uid: string; isDemo: boolean; displayName: string }
+    ) => Promise<void> | void
+  ) {
+    return async (req: Request, res: Response) => {
+      try {
+        const auth = await deps.resolveTeacherAuth(req);
+        if (!auth) {
+          res.status(401).json({ error: 'Professor authentication required.' });
+          return;
+        }
+        await handler(req, res, {
+          uid: auth.uid,
+          isDemo: auth.isDemo,
+          displayName: auth.displayName || 'Professor',
+        });
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
+      }
+    };
+  }
+
+  function requireStudent(
+    handler: (
+      req: Request,
+      res: Response,
+      student: AuthenticatedStudentIdentity
+    ) => Promise<void> | void
+  ) {
+    return async (req: Request, res: Response) => {
+      try {
+        const header = req.headers.authorization;
+        const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
+        const student = verifyStudentAccountToken(token);
+        if (!student) {
+          res.status(401).json({
+            error: 'Student authentication required. Sign in with your Student ID and password.',
+          });
+          return;
+        }
+        await handler(req, res, student);
+      } catch (err) {
+        res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
+      }
+    };
+  }
+
+  // =========================================================================
+  // 1. AUTHENTICATION (Demo University Student Identity & Demo Professor)
+  // =========================================================================
+  router.get('/auth/providers', (_req, res) => {
+    res.json({
+      studentIdentityProvider: {
+        id: demoUniversityIdentityProvider.providerId,
+        label: demoUniversityIdentityProvider.label,
+        isInstitutionalSsoActive: demoUniversityIdentityProvider.isInstitutionalSsoActive,
+        supportedFutureProviders: ['Institutional OIDC', 'SAML 2.0', 'Authorized Moodle OAuth'],
+      },
+      demoProfiles: listDemoStudentProfiles(),
+      demoStudentDefaultPasswordHint: DEMO_STUDENT_PASSWORD,
+      demoProfessorEmail: DEMO_PROFESSOR_EMAIL,
+      institutionId: MGT440_INSTITUTION_ID,
+    });
+  });
+
+  router.post('/auth/professor/demo', deps.rateLimit('auth_prof', 30, 60_000), (req, res) => {
+    // Support either credential login or 1-click Hackathon Demonstration Professor launch
+    if (req.body?.oneClickDemo === true) {
+      const sess = issueDemoProfessorSession();
+      res.json(sess);
+      return;
+    }
+    const schema = z.object({
+      email: z.string().email(),
+      password: z.string().min(4).max(128),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Enter a valid email and password.' });
+      return;
+    }
+    const result = authenticateDemoProfessor(parsed.data.email, parsed.data.password);
+    if (!result) {
+      res.status(401).json({ error: 'Invalid demonstration professor credentials.' });
+      return;
+    }
+    res.json(result);
+  });
+
+  router.post('/auth/student/login', deps.rateLimit('auth_student', 40, 60_000), (req, res) => {
+    const schema = z.object({
+      studentId: z.string().trim().min(2).max(40),
+      password: z.string().min(4).max(128),
+      institutionId: z.string().trim().max(64).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Student ID and password are both required.' });
+      return;
+    }
+    const result = authenticateStudentAccount(parsed.data);
+    if (!result) {
+      res.status(401).json({
+        error:
+          'Invalid Student ID or password. Student IDs alone cannot authenticate accounts.',
+      });
+      return;
+    }
+    res.json(result);
+  });
+
+  router.get(
+    '/auth/student/me',
+    requireStudent((_req, res, student) => {
+      res.json({ identity: student });
+    })
+  );
+
+  // =========================================================================
+  // 2. PROFESSOR COURSE MANAGEMENT & AI SYLLABUS EXTRACTION
+  // =========================================================================
+  router.get(
+    '/academic/courses',
+    requireProfessor((_req, res, prof) => {
+      const courses = listCoursesForProfessor(prof.uid);
+      res.json({ courses });
+    })
+  );
+
+  router.post(
+    '/academic/syllabus/extract',
+    deps.rateLimit('ai_syllabus', 10, 60_000),
+    upload.single('file'),
+    requireProfessor(async (req, res) => {
+      if (!req.file) {
+        res.status(400).json({ error: 'Upload a syllabus file (PDF, DOCX, or TXT).' });
+        return;
+      }
+      const draft = await extractSyllabusWithGemini({
+        fileName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        buffer: req.file.buffer,
+      });
+      res.json({ draft, fileName: req.file.originalname, mimeType: req.file.mimetype });
+    })
+  );
+
+  router.post(
+    '/academic/courses',
+    deps.rateLimit('create_course', 20, 60_000),
+    requireProfessor((req, res, prof) => {
+      const body = req.body;
+      if (!body?.courseCode || !body?.courseTitle) {
+        res.status(400).json({ error: 'Course code and course title are required.' });
+        return;
+      }
+      const course = createCourseRecord({
+        ownerId: prof.uid,
+        ownerName: prof.displayName,
+        courseInput: {
+          institutionId: String(body.institutionId || MGT440_INSTITUTION_ID),
+          institutionName: String(body.institutionName || 'University Institution').trim(),
+          faculty: String(body.faculty || '').trim(),
+          department: String(body.department || '').trim(),
+          programme: String(body.programme || '').trim(),
+          academicTerm: String(body.academicTerm || 'Fall 2026').trim(),
+          academicYear: String(body.academicYear || '2026–2027').trim(),
+          courseCode: String(body.courseCode).trim(),
+          courseTitle: String(body.courseTitle).trim(),
+          section: String(body.section || 'Section 1').trim(),
+          academicLevel: body.academicLevel || 'Undergraduate',
+          courseType: String(body.courseType || 'Lecture').trim(),
+          credits: typeof body.credits === 'number' ? body.credits : null,
+          teachingLanguage: String(body.teachingLanguage || 'English').trim(),
+          prerequisites: String(body.prerequisites || '').trim(),
+          passingGrade: String(body.passingGrade || '').trim(),
+          textbook: String(body.textbook || '').trim() || undefined,
+          description: String(body.description || '').trim(),
+          objectives: Array.isArray(body.objectives) ? body.objectives : [],
+          totalWeeks: Number(body.totalWeeks) || 15,
+          currentWeek: Number(body.currentWeek) || 1,
+          semesterStartDate: body.semesterStartDate || null,
+          isDemonstrationCourse: false,
+          activeSyllabusVersion: 1,
+          syllabusVersions: Array.isArray(body.syllabusVersions)
+            ? body.syllabusVersions
+            : [
+                {
+                  version: 1,
+                  status: 'approved',
+                  createdAt: new Date().toISOString(),
+                  approvedAt: new Date().toISOString(),
+                  approvedBy: prof.displayName,
+                  sourceMethod: body.sourceMethod === 'ai_syllabus_import' ? 'ai_syllabus_import' : 'manual',
+                  inconsistencies: Array.isArray(body.inconsistencies) ? body.inconsistencies : [],
+                  changeSummary: 'Initial professor-approved course syllabus.',
+                },
+              ],
+          clos: Array.isArray(body.clos) ? body.clos : [],
+          outcomeGroups: Array.isArray(body.outcomeGroups) ? body.outcomeGroups : [],
+          programmeOutcomes: Array.isArray(body.programmeOutcomes) ? body.programmeOutcomes : [],
+          cloPloAlignments: Array.isArray(body.cloPloAlignments) ? body.cloPloAlignments : [],
+          chapters: Array.isArray(body.chapters) ? body.chapters : [],
+          gradingWeights: Array.isArray(body.gradingWeights) ? body.gradingWeights : [],
+          gradingScale: Array.isArray(body.gradingScale) ? body.gradingScale : [],
+          attainmentPolicy: body.attainmentPolicy || {
+            version: 1,
+            individualThresholdPercent: 70,
+            individualThresholdSource: 'Professor-configured threshold (70%)',
+            cohortTargetPercent: 75,
+            aggregationMethod: 'points_weighted',
+            assessmentWeightsByAssessmentId: {},
+            absentHandling: 'exclude_from_attainment_report_participation',
+            reassessmentPolicy: 'track_both_latest_and_cumulative',
+            includeFormativeQuizzesInSummative: false,
+            programmeAggregationConfigured: false,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+        initialAssessments: Array.isArray(body.initialAssessments) ? body.initialAssessments : [],
+      });
+      res.status(201).json({ course });
+    })
+  );
+
+  router.get(
+    '/academic/courses/:courseId',
+    requireProfessor((req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      res.json(bundle);
+    })
+  );
+
+  router.patch(
+    '/academic/courses/:courseId',
+    requireProfessor((req, res, prof) => {
+      const { patch, auditCategory, auditSummary } = req.body ?? {};
+      const updated = updateCourseRecord(
+        req.params.courseId,
+        prof.uid,
+        prof.displayName,
+        patch ?? req.body,
+        auditCategory || 'syllabus',
+        auditSummary || 'Updated course syllabus or settings.'
+      );
+      if (!updated) {
+        res.status(404).json({ error: 'Course not found or write access denied.' });
+        return;
+      }
+      res.json({
+        course: updated,
+        analytics: getCourseAnalytics(updated.id, false),
+      });
+    })
+  );
+
+  // Link Live Diagnostic Quiz session as a child of a course
+  router.post(
+    '/academic/courses/:courseId/live-sessions',
+    requireProfessor((req, res, prof) => {
+      const sessionId = String(req.body?.sessionId || '').trim();
+      if (!sessionId) {
+        res.status(400).json({ error: 'sessionId is required.' });
+        return;
+      }
+      const ok = linkLiveSessionToCourse(req.params.courseId, prof.uid, sessionId);
+      if (!ok) {
+        res.status(404).json({ error: 'Course not found or write access denied.' });
+        return;
+      }
+      res.json({ ok: true, sessionId });
+    })
+  );
+
+  // =========================================================================
+  // 3. STUDENT ROSTER MANAGEMENT & EXCEL IMPORT
+  // =========================================================================
+  router.get('/academic/templates/roster.xlsx', (_req, res) => {
+    const buf = generateRosterTemplateXlsx();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    res.setHeader('Content-Disposition', 'attachment; filename="ConceptLens_Student_Roster_Template.xlsx"');
+    res.send(buf);
+  });
+
+  router.post(
+    '/academic/courses/:courseId/students',
+    requireProfessor((req, res, prof) => {
+      const schema = z.object({
+        studentId: z.string().trim().min(1).max(40),
+        firstName: z.string().trim().min(1).max(80),
+        lastName: z.string().trim().min(1).max(80),
+        email: z.string().trim().max(160).optional(),
+        groupName: z.string().trim().max(80).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Student ID, first name, and last name are required.' });
+        return;
+      }
+      const result = enrollSingleStudent({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        ...parsed.data,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.status(201).json(result);
+    })
+  );
+
+  router.patch(
+    '/academic/courses/:courseId/enrolments/:enrolmentId',
+    requireProfessor((req, res, prof) => {
+      const status = req.body?.status;
+      if (!['active', 'withdrawn', 'inactive'].includes(status)) {
+        res.status(400).json({ error: 'Invalid enrolment status.' });
+        return;
+      }
+      const updated = updateEnrolmentStatus({
+        courseId: req.params.courseId,
+        enrolmentId: req.params.enrolmentId,
+        professorUid: prof.uid,
+        status,
+        groupName: req.body?.groupName,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Enrolment not found or access denied.' });
+        return;
+      }
+      res.json({ enrolment: updated, analytics: getCourseAnalytics(req.params.courseId, false) });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/students/import/preview',
+    upload.single('file'),
+    requireProfessor((req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Upload an XLSX or CSV roster file.' });
+        return;
+      }
+      const preview = previewRosterImport(req.params.courseId, req.file.buffer);
+      res.json({ fileName: req.file.originalname, ...preview });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/students/import/commit',
+    requireProfessor((req, res, prof) => {
+      const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+      let imported = 0;
+      for (const r of rows) {
+        if (r.status === 'valid') {
+          const resOne = enrollSingleStudent({
+            courseId: req.params.courseId,
+            professorUid: prof.uid,
+            professorName: prof.displayName,
+            studentId: String(r.studentId),
+            firstName: String(r.firstName),
+            lastName: String(r.lastName),
+            email: r.email,
+            groupName: r.groupName,
+          });
+          if (resOne.ok) imported += 1;
+        }
+      }
+      res.status(201).json({ imported, analytics: getCourseAnalytics(req.params.courseId, false) });
+    })
+  );
+
+  // =========================================================================
+  // 4. FORMAL PAPER ASSESSMENTS, AI EXAM ALIGNMENT & GRADEBOOK
+  // =========================================================================
+  router.post(
+    '/academic/courses/:courseId/assessments',
+    requireProfessor((req, res, prof) => {
+      const result = createOrUpdateAssessment({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        assessment: req.body,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({
+        assessment: result.assessment,
+        analytics: getCourseAnalytics(req.params.courseId, false),
+      });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/assessments/analyze-document',
+    deps.rateLimit('ai_exam', 10, 60_000),
+    upload.single('file'),
+    requireProfessor(async (req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Upload a professor-authored examination (PDF, DOCX, or TXT).' });
+        return;
+      }
+      const academicWeek = Number(req.body?.academicWeek) || bundle.course.currentWeek;
+      const intendedCloIds =
+        typeof req.body?.intendedCloIds === 'string' && req.body.intendedCloIds.trim()
+          ? req.body.intendedCloIds.split(',').map((s: string) => s.trim())
+          : bundle.course.clos.map((c) => c.id);
+
+      const analysis = await analyzeExaminationWithGemini({
+        doc: {
+          fileName: req.file.originalname,
+          mimeType: req.file.mimetype,
+          buffer: req.file.buffer,
+        },
+        course: bundle.course,
+        analytics: bundle.analytics,
+        assessmentAcademicWeek: academicWeek,
+        intendedCloIds,
+      });
+
+      res.json({
+        fileName: req.file.originalname,
+        mimeType: req.file.mimetype,
+        ...analysis,
+      });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/assessments/:assessmentId/grades',
+    requireProfessor((req, res, prof) => {
+      const updates = Array.isArray(req.body?.updates) ? req.body.updates : [];
+      const result = saveGradesBatch({
+        courseId: req.params.courseId,
+        assessmentId: req.params.assessmentId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        updates,
+        reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.json({ ...result, analytics: getCourseAnalytics(req.params.courseId, false) });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/assessments/:assessmentId/release',
+    requireProfessor((req, res, prof) => {
+      const releaseStatus = req.body?.releaseStatus === 'published' ? 'published' : 'draft';
+      const updated = setAssessmentReleaseStatus({
+        courseId: req.params.courseId,
+        assessmentId: req.params.assessmentId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        releaseStatus,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Assessment not found or access denied.' });
+        return;
+      }
+      res.json({ assessment: updated });
+    })
+  );
+
+  router.get(
+    '/academic/courses/:courseId/assessments/:assessmentId/template.xlsx',
+    requireProfessor((req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      const buf = generateAssessmentGradeTemplateXlsx(req.params.courseId, req.params.assessmentId);
+      if (!buf) {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="ConceptLens_Grades_${req.params.assessmentId}.xlsx"`
+      );
+      res.send(buf);
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/assessments/:assessmentId/grades/import/preview',
+    upload.single('file'),
+    requireProfessor((req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Upload an XLSX or CSV gradebook file.' });
+        return;
+      }
+      const preview = previewGradeImport({
+        courseId: req.params.courseId,
+        assessmentId: req.params.assessmentId,
+        fileBuffer: req.file.buffer,
+      });
+      if (!preview) {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      res.json({ fileName: req.file.originalname, ...preview });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/assessments/:assessmentId/grades/import/commit',
+    requireProfessor((req, res, prof) => {
+      const result = commitGradeImport({
+        courseId: req.params.courseId,
+        assessmentId: req.params.assessmentId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        fileName: String(req.body?.fileName || 'uploaded_grades.xlsx'),
+        rows: Array.isArray(req.body?.rows) ? req.body.rows : [],
+        allowOverwriteExisting: Boolean(req.body?.allowOverwriteExisting),
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({
+        importAudit: result.importAudit,
+        analytics: getCourseAnalytics(req.params.courseId, false),
+      });
+    })
+  );
+
+  // =========================================================================
+  // 5. CONFIGURABLE PROJECT RUBRICS & RUBRIC AI EXTRACTION
+  // =========================================================================
+  router.post(
+    '/academic/courses/:courseId/rubrics',
+    requireProfessor((req, res, prof) => {
+      const saved = saveRubric({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        rubric: req.body,
+      });
+      if (!saved) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      res.status(201).json({ rubric: saved, analytics: getCourseAnalytics(req.params.courseId, false) });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/rubrics/extract',
+    deps.rateLimit('ai_rubric', 10, 60_000),
+    upload.single('file'),
+    requireProfessor(async (req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Upload a rubric file (PDF, DOCX, XLSX, or TXT).' });
+        return;
+      }
+      const assessmentId = String(req.body?.assessmentId || bundle.assessments[0]?.id || '');
+      const rubric = await extractRubricWithGemini({
+        doc: {
+          fileName: req.file.originalname,
+          mimeType: req.file.mimetype,
+          buffer: req.file.buffer,
+        },
+        course: bundle.course,
+        assessmentId,
+      });
+      res.json({ rubric });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/rubrics/evaluations',
+    requireProfessor((req, res, prof) => {
+      const saved = saveRubricEvaluation({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        evaluation: req.body,
+      });
+      if (!saved) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      res.status(201).json({
+        evaluation: saved,
+        analytics: getCourseAnalytics(req.params.courseId, false),
+      });
+    })
+  );
+
+  // =========================================================================
+  // 6. COURSE ASSESSMENT REPORTS (AI GROUNDED COMMENTARY & EXCEL EXPORT)
+  // =========================================================================
+  router.post(
+    '/academic/courses/:courseId/reports/commentary',
+    deps.rateLimit('ai_report', 10, 60_000),
+    requireProfessor(async (req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      const commentary = await generateCourseReportCommentaryWithGemini({
+        course: bundle.course,
+        analytics: bundle.analytics,
+      });
+      appendAuditLog({
+        courseId: bundle.course.id,
+        category: 'report',
+        actorUid: prof.uid,
+        actorName: prof.displayName,
+        summary: 'Generated grounded AI commentary for Course Assessment Report (anonymized aggregate input).',
+      });
+      res.json({ commentary });
+    })
+  );
+
+  router.get(
+    '/academic/courses/:courseId/reports/export.xlsx',
+    requireProfessor((req, res, prof) => {
+      const bundle = getFullCourseBundleForProfessor(req.params.courseId, prof.uid);
+      if (!bundle) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      const anonymized = req.query.anonymized !== 'false';
+      const buf = exportCourseReportXlsx({
+        courseId: req.params.courseId,
+        anonymized,
+      });
+      if (!buf) {
+        res.status(404).json({ error: 'Unable to export report.' });
+        return;
+      }
+      appendAuditLog({
+        courseId: bundle.course.id,
+        category: 'report',
+        actorUid: prof.uid,
+        actorName: prof.displayName,
+        summary: `Exported Excel Course Assessment Report (${anonymized ? 'Anonymized' : 'Internal Professor Copy'}).`,
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="ConceptLens_${bundle.course.courseCode.replace(/\s+/g, '_')}_Report_${anonymized ? 'Anonymized' : 'Internal'}.xlsx"`
+      );
+      res.send(buf);
+    })
+  );
+
+  // =========================================================================
+  // 7. STRICTLY ISOLATED STUDENT PORTAL ENDPOINTS
+  // =========================================================================
+  router.get(
+    '/student/courses',
+    requireStudent((_req, res, student) => {
+      const courses = listEnrolledCoursesForStudent(student.userId);
+      res.json({ student, courses });
+    })
+  );
+
+  router.get(
+    '/student/courses/:courseId',
+    requireStudent((req, res, student) => {
+      const workspace = getStudentCourseWorkspace(req.params.courseId, student.userId);
+      if (!workspace) {
+        res.status(404).json({
+          error: 'Course not found or you are not actively enrolled in this course.',
+        });
+        return;
+      }
+      res.json(workspace);
+    })
+  );
+
+  return router;
+}
