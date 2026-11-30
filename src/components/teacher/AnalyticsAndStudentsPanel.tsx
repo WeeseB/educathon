@@ -650,7 +650,7 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
               <SectionCard>
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex min-w-0 items-center gap-3">
-                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+                    <span className="hidden size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
                       <UserCheck className="size-5" aria-hidden />
                     </span>
                     <div className="min-w-0">

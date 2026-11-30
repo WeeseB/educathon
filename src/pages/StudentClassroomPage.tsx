@@ -317,15 +317,15 @@ export const StudentClassroomPage: React.FC = () => {
 
             <div className="mb-6 grid grid-cols-1 gap-2 text-left text-sm sm:grid-cols-3">
               <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
-                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Subject')}</p>
+                <p className="m-0 text-[12px] font-medium text-faint">{t('Subject')}</p>
                 <p className="m-0 mt-0.5 truncate font-medium text-ink">{publicState.subject}</p>
               </div>
               <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
-                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Topic')}</p>
+                <p className="m-0 text-[12px] font-medium text-faint">{t('Topic')}</p>
                 <p className="m-0 mt-0.5 truncate font-medium text-ink">{publicState.topic}</p>
               </div>
               <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
-                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Connected')}</p>
+                <p className="m-0 text-[12px] font-medium text-faint">{t('Connected')}</p>
                 <p className="m-0 mt-0.5 flex items-center gap-1.5 font-medium text-ink tabular-nums">
                   <Users className="size-3.5 text-faint" aria-hidden="true" />
                   {publicState.participantCount}
@@ -566,7 +566,7 @@ export const StudentClassroomPage: React.FC = () => {
 
                 {publicState.releasedSummary.explanation && (
                   <div className="rounded-card border border-line bg-subtle p-4">
-                    <p className="m-0 mb-1 text-overline font-semibold tracking-[0.08em] text-faint uppercase">
+                    <p className="m-0 mb-1 text-[12px] font-medium text-faint">
                       {t('Explanation')}
                     </p>
                     <p className="m-0 text-sm leading-relaxed text-ink">

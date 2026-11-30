@@ -53,7 +53,7 @@ export function Tabs<V extends string>({
       aria-label={label}
       className={cn(
         "scroll-thin flex max-w-full overflow-x-auto",
-        variant === "underline" ? "gap-1 border-b border-line" : "gap-0.5 rounded-control bg-subtle p-1",
+        variant === "underline" ? "gap-5 border-b border-line" : "w-fit gap-0.5 rounded-full bg-subtle p-1",
         className,
       )}
     >
@@ -74,26 +74,25 @@ export function Tabs<V extends string>({
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cn(
               "relative inline-flex shrink-0 items-center gap-2 font-medium whitespace-nowrap transition-colors duration-120 outline-offset-[-2px] disabled:opacity-45 [&_svg]:size-4 [&_svg]:shrink-0",
-              size === "sm" ? "h-8 px-2.5 text-[13px]" : "h-10 px-3 text-sm",
+              size === "sm" ? "text-[13px]" : "text-sm",
               variant === "underline"
                 ? cn(
-                    "-mb-px border-b-2",
-                    selected ? "border-accent text-ink" : "border-transparent text-muted hover:text-ink",
+                    "-mb-px border-b px-0.5", size === "sm" ? "h-8" : "h-10",
+                    selected ? "border-ink text-ink" : "border-transparent text-muted hover:text-ink",
                   )
                 : cn(
-                    "rounded-[8px]",
-                    size === "sm" ? "h-7" : "h-8",
-                    selected ? "bg-surface text-ink shadow-raise" : "text-muted hover:text-ink",
+                    "rounded-full",
+                    size === "sm" ? "h-7 px-3" : "h-8 px-3.5",
+                    selected ? "bg-surface text-ink shadow-[0_0_0_1px_rgb(0_0_0/0.05),0_1px_2px_rgb(0_0_0/0.06)]" : "text-muted hover:text-ink",
                   ),
             )}
           >
-            {item.icon}
             <span>{item.label}</span>
             {item.count !== undefined && (
               <span
                 className={cn(
                   "rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums",
-                  selected ? "bg-accent-soft text-accent-text" : "bg-subtle text-faint",
+                  selected ? "bg-ink text-page" : "bg-subtle text-muted",
                 )}
               >
                 {item.count}

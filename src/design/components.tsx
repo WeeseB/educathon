@@ -1,15 +1,17 @@
 /**
- * ConceptLens building blocks on top of the HorizonX kit primitives (src/design/ui).
- * Page structure: PageHeader → sections (SectionCard) → content (StatCard, DataFrame, EmptyState).
+ * ConceptLens building blocks in the "Ledger" style (adapted from HorizonX ALMANAC):
+ * serif headings and figures, sentence-case labels, hairline paper cards, no decorative icon tiles.
+ * Props are unchanged from the first redesign; `icon` props are accepted but intentionally not
+ * rendered as decoration (colour and type carry meaning instead).
  */
 import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "./ui/cn";
 
 export { cn };
 
-/** Small uppercase label above a heading or a group. */
+/** Small label above a heading or a group. Sentence case, muted (ALMANAC eyebrow). */
 export function Overline({ className, ...props }: HTMLAttributes<HTMLParagraphElement>) {
-  return <p className={cn("m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase", className)} {...props} />;
+  return <p className={cn("m-0 text-[13px] leading-5 font-medium text-muted", className)} {...props} />;
 }
 
 export function PageHeader({
@@ -28,12 +30,12 @@ export function PageHeader({
   className?: string;
 }) {
   return (
-    <header className={cn("flex flex-col gap-4 md:flex-row md:items-end md:justify-between", className)}>
-      <div className="min-w-0 space-y-1.5">
+    <header className={cn("flex flex-col gap-5 border-b border-line pb-6 md:flex-row md:items-end md:justify-between", className)}>
+      <div className="min-w-0 space-y-2">
         {eyebrow && <Overline>{eyebrow}</Overline>}
-        <h1 className="m-0 text-2xl leading-tight font-semibold tracking-tight text-ink sm:text-[28px]">{title}</h1>
-        {description && <p className="m-0 max-w-3xl text-sm leading-6 text-muted">{description}</p>}
-        {meta && <div className="flex flex-wrap items-center gap-2 pt-1">{meta}</div>}
+        <h1 className="m-0 font-serif text-[30px] leading-[1.15] tracking-[-0.015em] text-ink sm:text-[38px]">{title}</h1>
+        {description && <p className="m-0 max-w-[62ch] text-[15px] leading-6 text-muted">{description}</p>}
+        {meta && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">{meta}</div>}
       </div>
       {actions && <div className="no-print flex flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -59,40 +61,42 @@ export function SectionCard({
   padded?: boolean;
   id?: string;
 }) {
+  const hasHead = Boolean(title || actions);
   return (
-    <section id={id} className={cn("rounded-card border border-line bg-surface shadow-raise", className)}>
+    <section id={id} className={cn("rounded-card border border-line bg-surface", className)}>
       {(title || actions) && (
-        <div className="flex flex-col gap-3 border-b border-line px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 px-6 pt-5 pb-4 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
-            {title && <h2 className="m-0 text-[15px] leading-6 font-semibold text-ink">{title}</h2>}
+            {title && <h2 className="m-0 font-serif text-[20px] leading-7 text-ink">{title}</h2>}
             {description && <p className="m-0 mt-0.5 text-[13px] leading-5 text-muted">{description}</p>}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </div>
       )}
-      <div className={cn(padded && "p-5", bodyClassName)}>{children}</div>
+      <div className={cn(padded && "px-6 pb-6", padded && !hasHead && "pt-6", !padded && hasHead && "border-t border-line", bodyClassName)}>
+        {children}
+      </div>
     </section>
   );
 }
 
 export type StatTone = "neutral" | "accent" | "attained" | "gap" | "partial" | "formative";
 
-const STAT_ICON_TONE: Record<StatTone, string> = {
-  neutral: "bg-subtle text-muted",
-  accent: "bg-accent-soft text-accent-text",
-  attained: "bg-attained-soft text-attained",
-  gap: "bg-gap-soft text-gap",
-  partial: "bg-partial-soft text-partial",
-  formative: "bg-formative-soft text-formative",
+const STAT_DOT: Record<StatTone, string | null> = {
+  neutral: null,
+  accent: null,
+  attained: "bg-attained",
+  gap: "bg-gap",
+  partial: "bg-partial",
+  formative: "bg-formative",
 };
 
-/** KPI tile (HorizonX charts/kpi-cards pattern). */
+/** Key figure (ALMANAC stat): label, serif italic numeral, one line of context. No icon tile. */
 export function StatCard({
   label,
   value,
   unit,
   hint,
-  icon,
   tone = "neutral",
   trend,
   className,
@@ -109,34 +113,34 @@ export function StatCard({
   children?: ReactNode;
 }) {
   const trendGood = trend ? trend.positive ?? trend.direction === "up" : false;
+  const dot = STAT_DOT[tone];
   return (
-    <div className={cn("flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface p-4 shadow-raise", className)}>
-      <div className="flex items-start justify-between gap-3">
-        <p className="m-0 text-[13px] leading-5 font-medium text-muted">{label}</p>
-        {icon && <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-[9px] [&>svg]:size-4", STAT_ICON_TONE[tone])}>{icon}</span>}
-      </div>
-      <div className="flex items-baseline gap-1.5">
-        <span className="text-[26px] leading-none font-semibold tracking-tight text-ink tabular-nums">{value}</span>
-        {unit && <span className="text-sm font-medium text-faint">{unit}</span>}
+    <div className={cn("flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface px-5 pt-4 pb-5", className)}>
+      <p className="m-0 flex items-center gap-2 text-[13px] leading-5 text-muted">
+        {dot && <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", dot)} />}
+        {label}
+      </p>
+      <div className="flex items-baseline gap-2">
+        <span className="figure-num text-[44px] leading-none text-ink">{value}</span>
+        {unit && <span className="text-sm text-muted">{unit}</span>}
         {trend && (
           <span
             className={cn(
-              "ml-auto rounded-full px-1.5 py-0.5 text-xs font-semibold tabular-nums",
-              trend.direction === "flat" ? "bg-subtle text-muted" : trendGood ? "bg-attained-soft text-attained" : "bg-gap-soft text-gap",
+              "ml-auto text-[13px] font-medium tabular-nums",
+              trend.direction === "flat" ? "text-muted" : trendGood ? "text-attained" : "text-gap",
             )}
           >
             {trend.value}
           </span>
         )}
       </div>
-      {hint && <p className="m-0 text-xs leading-5 text-faint">{hint}</p>}
+      {hint && <p className="m-0 text-[13px] leading-5 text-muted">{hint}</p>}
       {children}
     </div>
   );
 }
 
 export function EmptyState({
-  icon,
   title,
   description,
   action,
@@ -149,13 +153,10 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center", className)}>
-      {icon && <span className="flex size-11 items-center justify-center rounded-full bg-subtle text-muted [&>svg]:size-5">{icon}</span>}
-      <div className="space-y-1">
-        <p className="m-0 text-[15px] font-semibold text-ink">{title}</p>
-        {description && <p className="m-0 max-w-md text-sm leading-6 text-muted">{description}</p>}
-      </div>
-      {action}
+    <div className={cn("flex flex-col items-center justify-center gap-3 rounded-card border border-dashed border-line-strong bg-surface px-6 py-14 text-center", className)}>
+      <p className="m-0 font-serif text-[20px] leading-7 text-ink">{title}</p>
+      {description && <p className="m-0 max-w-md text-sm leading-6 text-muted">{description}</p>}
+      {action && <div className="pt-1">{action}</div>}
     </div>
   );
 }
@@ -174,7 +175,7 @@ export function DataFrame({ className, children, label }: { className?: string; 
   );
 }
 
-/** Thin progress bar with optional threshold marker. */
+/** Hairline progress bar with an optional threshold tick. */
 export function ProgressBar({
   value,
   max = 100,
@@ -199,21 +200,21 @@ export function ProgressBar({
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={Math.round(value)}
-      className={cn("relative h-1.5 w-full overflow-visible rounded-full bg-subtle", className)}
+      className={cn("relative h-1 w-full overflow-visible rounded-full bg-active", className)}
     >
       <div className={cn("h-full rounded-full transition-[width] duration-300 ease-ui-out", fill)} style={{ width: `${pct}%` }} />
       {threshold !== undefined && (
         <span
           aria-hidden
-          className="absolute -top-1 h-3.5 w-0.5 rounded-full bg-ink/60"
-          style={{ left: `calc(${Math.max(0, Math.min(100, (threshold / (max || 1)) * 100))}% - 1px)` }}
+          className="absolute -top-1.5 h-4 w-px bg-ink/70"
+          style={{ left: `${Math.max(0, Math.min(100, (threshold / (max || 1)) * 100))}%` }}
         />
       )}
     </div>
   );
 }
 
-/** Accessible on/off switch (settings/shared/Switch pattern). */
+/** Accessible on/off switch. */
 export function Switch({
   checked,
   onChange,
@@ -237,15 +238,12 @@ export function Switch({
         aria-checked={checked}
         disabled={disabled}
         onClick={() => onChange(!checked)}
-        className={cn(
-          "relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150",
-          checked ? "bg-accent" : "bg-active",
-        )}
+        className={cn("relative mt-0.5 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-150", checked ? "bg-accent" : "bg-active")}
       >
         <span
           aria-hidden
           className={cn(
-            "inline-block size-4 rounded-full bg-white shadow-raise transition-transform duration-150 ease-ui-out",
+            "inline-block size-4 rounded-full bg-surface shadow-[0_1px_2px_rgb(0_0_0/0.15)] transition-transform duration-150 ease-ui-out",
             checked ? "translate-x-[18px]" : "translate-x-0.5",
           )}
         />
@@ -258,17 +256,13 @@ export function Switch({
   );
 }
 
-/** Native select styled as a kit field (keeps form semantics and mobile pickers). */
-export function SelectField({
-  className,
-  children,
-  ...props
-}: React.SelectHTMLAttributes<HTMLSelectElement>) {
+/** Native select styled as a pill field (keeps form semantics and mobile pickers). */
+export function SelectField({ className, children, ...props }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
       className={cn(
-        "h-9 appearance-none rounded-control border border-input bg-surface bg-[length:16px] bg-[right_10px_center] bg-no-repeat pr-9 pl-3 text-sm text-ink outline-none focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--ui-accent)_22%,transparent)]",
-        "bg-[url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%236e6e7a%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22m6 9 6 6 6-6%22/></svg>')]",
+        "h-9 appearance-none rounded-full border border-line bg-subtle bg-[length:16px] bg-[right_12px_center] bg-no-repeat pr-9 pl-4 text-sm text-ink outline-none transition-colors hover:bg-hover focus-visible:border-ink focus-visible:bg-surface",
+        "bg-[url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%2372757d%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22m6 9 6 6 6-6%22/></svg>')]",
         className,
       )}
       {...props}
@@ -280,19 +274,18 @@ export function SelectField({
 
 export type CalloutTone = "accent" | "partial" | "gap" | "attained" | "formative" | "neutral";
 
-const CALLOUT_TONE: Record<CalloutTone, { box: string; icon: string }> = {
-  accent: { box: "border-accent/20 bg-accent-soft", icon: "text-accent-text" },
-  partial: { box: "border-partial/25 bg-partial-soft", icon: "text-partial" },
-  gap: { box: "border-gap/20 bg-gap-soft", icon: "text-gap" },
-  attained: { box: "border-attained/20 bg-attained-soft", icon: "text-attained" },
-  formative: { box: "border-formative/20 bg-formative-soft", icon: "text-formative" },
-  neutral: { box: "border-line bg-subtle", icon: "text-muted" },
+const CALLOUT_RULE: Record<CalloutTone, string> = {
+  accent: "border-l-accent-text bg-accent-soft",
+  partial: "border-l-partial bg-partial-soft",
+  gap: "border-l-gap bg-gap-soft",
+  attained: "border-l-attained bg-attained-soft",
+  formative: "border-l-formative bg-formative-soft",
+  neutral: "border-l-line-strong bg-subtle",
 };
 
-/** Inline notice: demo-data disclosure, policy notes, warnings. */
+/** Margin note: a tinted panel with a coloured left rule. No icon. */
 export function Callout({
   tone = "neutral",
-  icon,
   title,
   children,
   action,
@@ -305,12 +298,10 @@ export function Callout({
   action?: ReactNode;
   className?: string;
 }) {
-  const t = CALLOUT_TONE[tone];
   return (
-    <div className={cn("flex gap-3 rounded-card border px-4 py-3.5", t.box, className)}>
-      {icon && <span className={cn("mt-0.5 shrink-0 [&>svg]:size-[18px]", t.icon)}>{icon}</span>}
-      <div className="min-w-0 flex-1 space-y-1">
-        {title && <p className="m-0 text-sm font-semibold text-ink">{title}</p>}
+    <div className={cn("rounded-r-[14px] border-l-2 px-5 py-4", CALLOUT_RULE[tone], className)}>
+      <div className="min-w-0 space-y-1">
+        {title && <p className="m-0 text-sm font-medium text-ink">{title}</p>}
         {children && <div className="text-[13px] leading-6 text-muted">{children}</div>}
         {action && <div className="pt-2">{action}</div>}
       </div>

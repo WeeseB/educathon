@@ -50,9 +50,9 @@ const TILE_TONE: Partial<Record<AttainmentTone, string>> = {
 /** Compact right-aligned metric used on CLO cards. */
 export function MetricTile({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: AttainmentTone }) {
   return (
-    <div className="min-w-[112px] rounded-control border border-line bg-subtle/50 px-3.5 py-2.5 text-right">
-      <div className="text-overline font-semibold tracking-[0.06em] text-faint uppercase">{label}</div>
-      <div className={cn("mt-0.5 text-xl font-semibold tabular-nums", (tone && TILE_TONE[tone]) || "text-ink")}>{value}</div>
+    <div className="min-w-[112px] rounded-control border border-line bg-surface px-4 py-2.5 text-right">
+      <div className="text-[12px] font-medium text-faint">{label}</div>
+      <div className={cn("figure-num mt-0.5 text-[28px] leading-tight", (tone && TILE_TONE[tone]) || "text-ink")}>{value}</div>
       {hint && <div className="text-[11px] text-faint tabular-nums">{hint}</div>}
     </div>
   );

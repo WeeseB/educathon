@@ -87,7 +87,7 @@ export function AppShell({
       {nav.map((group, gi) => (
         <div key={gi} className="flex flex-col gap-0.5">
           {group.label && !compact && (
-            <p className="m-0 px-2.5 pb-1.5 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{group.label}</p>
+            <p className="m-0 px-3 pb-1.5 text-[12px] font-medium text-faint">{group.label}</p>
           )}
           {group.label && compact && gi > 0 && <span aria-hidden className="mx-auto mb-2 h-px w-6 bg-line" />}
           {group.items.map((item) => {
@@ -103,13 +103,12 @@ export function AppShell({
                   onAfterSelect?.();
                 }}
                 className={cn(
-                  "group relative flex h-9 w-full items-center gap-2.5 rounded-control text-left text-sm font-medium transition-colors duration-120 disabled:opacity-45 [&_svg]:size-[18px] [&_svg]:shrink-0",
-                  compact ? "justify-center px-0" : "px-2.5",
-                  item.active ? "bg-accent-soft text-accent-text" : "text-muted hover:bg-hover hover:text-ink",
+                  "group relative flex h-9 w-full items-center gap-2.5 rounded-full text-left text-[14px] transition-colors duration-120 disabled:opacity-45 [&_svg]:size-[18px] [&_svg]:shrink-0",
+                  compact ? "justify-center px-0" : "px-3",
+                  item.active ? "bg-accent-soft font-medium text-accent-text" : "text-muted hover:bg-hover hover:text-ink",
                 )}
               >
-                {item.active && !compact && <span aria-hidden className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r-full bg-accent" />}
-                <span className={cn(item.active ? "text-accent-text" : "text-faint group-hover:text-muted")}>{item.icon}</span>
+                {compact && <span className={cn(item.active ? "text-accent-text" : "text-faint group-hover:text-muted")}>{item.icon}</span>}
                 {!compact && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
                 {!compact && item.badge}
               </button>
@@ -139,10 +138,10 @@ export function AppShell({
         <Link to={homeHref} className="flex min-w-0 items-center gap-2 rounded-control" aria-label="ConceptLens">
           <BrandLogo variant={compact ? "icon" : "horizontal"} size="sm" />
         </Link>
-        {!compact && <span className="ml-2 truncate rounded-full bg-subtle px-2 py-0.5 text-[11px] font-medium text-muted">{portalLabel}</span>}
+        {!compact && <span className="ml-2 truncate text-[12px] text-muted">{portalLabel}</span>}
       </div>
       {sidebarTop && !compact && <div className="border-b border-line px-3 py-3">{sidebarTop}</div>}
-      <div className={cn("scroll-thin min-h-0 flex-1 overflow-y-auto py-4", compact ? "px-2" : "px-3")}>{navList(compact, onAfterSelect)}</div>
+      <div className={cn("scroll-thin min-h-0 flex-1 overflow-y-auto py-5", compact ? "px-2" : "px-3")}>{navList(compact, onAfterSelect)}</div>
       {sidebarFooter && <div className={cn("border-t border-line", compact ? "px-2 py-3" : "px-3 py-3")}>{sidebarFooter}</div>}
     </>
   );

@@ -331,7 +331,7 @@ export function ProfessorPortalPage() {
         audience={t('Professor Portal')}
         aside={
           <>
-            <Badge tone="attained" className="bg-white/10 text-teal-200 ring-white/15">
+            <Badge tone="attained" className="self-start text-teal-200">
               {t('Reference Course Included')}
             </Badge>
             <h2 className="mt-4 text-xl font-semibold tracking-tight text-white">{t('MGT 440 — Entrepreneurship')}</h2>
@@ -345,7 +345,7 @@ export function ProfessorPortalPage() {
                 t('24 synthetic students, Demo Test 1 & Test 2 (CLO2 reassessment +40 pp), and Illustrative Project Rubric'),
               ].map((line) => (
                 <li key={line} className="flex items-start gap-2.5">
-                  <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-teal-300" aria-hidden />
+                  <span aria-hidden className="mt-2 size-1.5 shrink-0 rounded-full bg-teal-300" />
                   <span>{line}</span>
                 </li>
               ))}
@@ -497,7 +497,7 @@ export function ProfessorPortalPage() {
             />
           }
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-brand-ink text-[10px] font-bold text-white">
+          <span className="hidden size-7 shrink-0 items-center justify-center rounded-[8px] bg-brand-ink text-[10px] font-bold text-white">
             {(selectedSummary?.courseCode ?? '—').replace(/\s+/g, '').slice(0, 3)}
           </span>
           <span className="min-w-0 flex-1">
@@ -878,7 +878,7 @@ export function ProfessorPortalPage() {
                             {activeCourse.linkedLiveSessionIds.map((sid) => (
                               <li key={sid} className="flex items-center justify-between gap-3 px-5 py-3">
                                 <span className="flex items-center gap-2.5">
-                                  <span className="flex size-8 items-center justify-center rounded-[9px] bg-formative-soft text-formative">
+                                  <span className="hidden size-8 items-center justify-center rounded-[9px] bg-formative-soft text-formative">
                                     <Radio className="size-4" aria-hidden />
                                   </span>
                                   <span className="font-mono text-[13px] text-ink">
@@ -1136,7 +1136,7 @@ function CourseOverview({
                   onClick={() => onOpenTab(tab)}
                   className="group flex items-center gap-3 rounded-control px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors hover:bg-hover [&_svg]:size-4"
                 >
-                  <span className="flex size-8 items-center justify-center rounded-[9px] bg-subtle text-muted group-hover:bg-accent-soft group-hover:text-accent-text">
+                  <span className="hidden size-8 items-center justify-center rounded-[9px] bg-subtle text-muted group-hover:bg-accent-soft group-hover:text-accent-text">
                     {icon}
                   </span>
                   <span className="flex-1">{label}</span>

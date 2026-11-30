@@ -547,7 +547,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
           <SheetContent side="right" label={t('Student profile')} className="w-[min(560px,calc(100vw-24px))]!">
             <div className="flex shrink-0 items-start justify-between gap-3 border-b border-line px-5 py-4">
               <div className="flex min-w-0 items-center gap-3">
-                <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+                <span aria-hidden className="hidden size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
                   <Users className="size-5" />
                 </span>
                 <div className="min-w-0">

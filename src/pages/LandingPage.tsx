@@ -142,7 +142,7 @@ export const LandingPage: React.FC = () => {
                   to="/professor"
                   className="group flex min-h-[72px] items-center gap-3.5 rounded-card border border-line bg-surface p-4 shadow-raise transition-colors hover:border-accent/40 hover:bg-hover"
                 >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent text-accent-fg [&>svg]:size-5">
+                  <span className="hidden size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent text-accent-fg [&>svg]:size-5">
                     <BookOpen aria-hidden />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -155,7 +155,7 @@ export const LandingPage: React.FC = () => {
                   to="/student"
                   className="group flex min-h-[72px] items-center gap-3.5 rounded-card border border-line bg-surface p-4 shadow-raise transition-colors hover:border-attained/40 hover:bg-hover"
                 >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-attained-soft text-attained [&>svg]:size-5">
+                  <span className="hidden size-10 shrink-0 items-center justify-center rounded-[10px] bg-attained-soft text-attained [&>svg]:size-5">
                     <GraduationCap aria-hidden />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -195,7 +195,7 @@ export const LandingPage: React.FC = () => {
                     placeholder={t('Quiz code')}
                     value={quizCode}
                     onChange={(e) => setQuizCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-                    className="h-full w-full min-w-0 bg-transparent font-mono text-sm tracking-[0.2em] text-ink uppercase outline-none placeholder:font-sans placeholder:tracking-normal placeholder:normal-case placeholder:text-faint sm:w-32"
+                    className="h-full w-full min-w-0 bg-transparent font-mono text-sm text-ink outline-none placeholder:font-sans placeholder:tracking-normal placeholder:normal-case placeholder:text-faint sm:w-32"
                   />
                   <Button type="submit" variant="secondary" size="sm" className="shrink-0">
                     {t('Join Live Quiz')}
@@ -224,7 +224,7 @@ export const LandingPage: React.FC = () => {
               <div className="rounded-card border border-line bg-surface shadow-float">
                 <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
                   <div className="min-w-0">
-                    <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">
+                    <p className="m-0 text-[12px] font-medium text-faint">
                       {t('Reference Syllabus Demo')}
                     </p>
                     <h2 className="m-0 mt-0.5 text-[15px] font-semibold text-ink">{t('MGT 440 — Entrepreneurship')}</h2>
@@ -298,7 +298,7 @@ export const LandingPage: React.FC = () => {
       <section className="py-16 lg:py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="mb-10 max-w-2xl space-y-2">
-            <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('What ConceptLens does')}</p>
+            <p className="m-0 text-[12px] font-medium text-faint">{t('What ConceptLens does')}</p>
             <h2 className="m-0 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
               {t('One coherent semester workflow for professors and students')}
             </h2>
@@ -310,7 +310,7 @@ export const LandingPage: React.FC = () => {
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {features.map((f) => (
               <div key={f.title} className="flex flex-col gap-3 rounded-card border border-line bg-surface p-5 shadow-raise">
-                <span className={cn('flex size-10 items-center justify-center rounded-[10px] [&>svg]:size-5', f.tone)}>{f.icon}</span>
+                <span className={cn('hidden size-10 items-center justify-center rounded-[10px] [&>svg]:size-5', f.tone)}>{f.icon}</span>
                 <h3 className="m-0 text-base font-semibold text-ink">{f.title}</h3>
                 <p className="m-0 text-sm leading-6 text-muted">{f.body}</p>
                 <ul className="m-0 mt-auto list-none space-y-1.5 border-t border-line p-0 pt-3 text-xs text-muted">
@@ -331,7 +331,7 @@ export const LandingPage: React.FC = () => {
       <section className="bg-brand-ink py-14 text-white">
         <div className="mx-auto grid max-w-7xl gap-8 px-4 sm:px-6 lg:grid-cols-12 lg:items-center">
           <div className="space-y-3 lg:col-span-5">
-            <p className="m-0 text-overline font-semibold tracking-[0.08em] text-white/60 uppercase">{t('Privacy & academic honesty')}</p>
+            <p className="m-0 text-overline font-semibold text-white/60">{t('Privacy & academic honesty')}</p>
             <h2 className="m-0 text-2xl font-semibold tracking-tight sm:text-3xl">
               {t('Evidence you can defend in front of an accreditation committee.')}
             </h2>

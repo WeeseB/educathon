@@ -373,7 +373,7 @@ export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
                 className="group flex cursor-pointer flex-col gap-4 rounded-card border border-line bg-surface p-6 text-left shadow-raise transition-[border-color,box-shadow] duration-150 hover:border-accent hover:shadow-float"
               >
                 <div className="flex items-center justify-between">
-                  <span className="flex size-11 items-center justify-center rounded-[12px] bg-accent text-accent-fg">
+                  <span className="hidden size-11 items-center justify-center rounded-[12px] bg-accent text-accent-fg">
                     <Upload className="size-5" aria-hidden />
                   </span>
                   <Badge tone="accent">
@@ -402,7 +402,7 @@ export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
                 }}
                 className="group flex cursor-pointer flex-col gap-4 rounded-card border border-line bg-surface p-6 text-left shadow-raise transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-float"
               >
-                <span className="flex size-11 items-center justify-center rounded-[12px] bg-subtle text-ink">
+                <span className="hidden size-11 items-center justify-center rounded-[12px] bg-subtle text-ink">
                   <FileText className="size-5" aria-hidden />
                 </span>
                 <div className="space-y-1.5">

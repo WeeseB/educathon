@@ -345,7 +345,7 @@ export const PresentationPage: React.FC = () => {
 
                 <div className="space-y-5 lg:col-span-5">
                   <div className="rounded-card border border-line bg-surface p-6">
-                    <h3 className="m-0 mb-2 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Explanation')}</h3>
+                    <h3 className="m-0 mb-2 text-[12px] font-medium text-faint">{t('Explanation')}</h3>
                     <p className="m-0 text-xl leading-relaxed text-ink">
                       <MathText text={publicState.releasedSummary.explanation} />
                     </p>
@@ -353,7 +353,7 @@ export const PresentationPage: React.FC = () => {
 
                   {interventionSummaries.length > 0 && (
                     <div className="rounded-card border border-line bg-surface p-6">
-                      <h3 className="m-0 mb-4 text-overline font-semibold tracking-[0.08em] text-attained uppercase">
+                      <h3 className="m-0 mb-4 text-[12px] font-medium text-attained">
                         {t('Before & After Intervention (Matched Cohort)')}
                       </h3>
                       <div className="space-y-5">

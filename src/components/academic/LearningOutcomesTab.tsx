@@ -225,7 +225,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
           ],
         ].map(([label, value]) => (
           <div key={label} className="bg-surface px-4 py-3">
-            <dt className="text-overline font-semibold tracking-[0.06em] text-faint uppercase">{label}</dt>
+            <dt className="text-[12px] font-medium text-faint">{label}</dt>
             <dd className="m-0 mt-1 text-[13px] leading-5 font-medium text-ink">{value}</dd>
           </div>
         ))}
@@ -489,7 +489,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
 
                 {clo.assessmentTrend.length > 0 && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-line bg-subtle/50 px-5 py-3">
-                    <span className="text-overline font-semibold tracking-[0.06em] text-faint uppercase">{t('Assessment Timeline')}</span>
+                    <span className="text-[12px] font-medium text-faint">{t('Assessment Timeline')}</span>
                     {clo.assessmentTrend.map((pt, idx) => (
                       <React.Fragment key={pt.assessmentId}>
                         {idx > 0 && <ArrowRight className="size-3.5 text-faint" aria-hidden />}
@@ -732,7 +732,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                                 )}
                               >
                                 <span className="font-semibold">{score !== null ? `${roundDisplay(score)}%` : '—'}</span>
-                                <span className="text-[9px] font-semibold tracking-wide uppercase opacity-70">
+                                <span className="text-[9px] font-semibold opacity-70">
                                   {met === true ? t('Met') : met === false ? t('Gap') : t('Desc.')}
                                   {flags.length ? ` · ${flags.join(' · ')}` : ''}
                                 </span>
@@ -828,7 +828,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
             >
               <div className="mb-4 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                   {group.categoryLabel} Group
                 </span>
                 <h3 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">

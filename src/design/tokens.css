@@ -1,22 +1,28 @@
 /*
- * ConceptLens design tokens (built on the HorizonX App UI Kit token set).
+ * ConceptLens design tokens — "Ledger" theme.
  *
- * One source of truth for colour, shape, motion and type in both portals.
- * Components use the Tailwind classes mapped in src/index.css (bg-surface, text-muted,
- * border-line, bg-accent, text-attained, ...) or these --ui-* variables. Never hard-code a colour.
+ * Adapted from the HorizonX ALMANAC design system (analytics as editorial):
+ * Spectral serif for headings and figures, Schibsted Grotesk for the interface, pill controls,
+ * hairline edges, quiet surfaces and colour used as a signal only.
  *
- * Theme: light by default; dark when <html> has the `.dark` class (set by AppContext) or
- * data-theme="dark". Both selectors are kept so kit components and legacy `dark:` classes agree.
+ * ConceptLens changes to ALMANAC:
+ *  - a warm parchment page with white "paper" cards instead of a white page with grey cards;
+ *  - ink-navy actions (ConceptLens brand ink) instead of black;
+ *  - one academic teal wash + deep teal ink as the signature accent, replacing Apricot / Umber;
+ *  - attainment colours (attained / gap / partial / descriptive) kept muted, used as dots and data.
+ *
+ * Theme: light by default; dark when <html> has `.dark` or data-theme="dark" (set by AppContext).
+ * Variable names are stable — components use the Tailwind classes mapped in src/index.css.
  */
 
 :root {
-  /* Brand: ConceptLens deep indigo, academic teal. */
-  --ui-accent: #3730a3;
-  --ui-brand-ink: #1e1b4b;
-  --ui-teal: #0d9488;
+  --ui-accent: #1b2340;            /* Ink navy: primary actions, focus, progress */
+  --ui-brand-ink: #1b2340;
+  --ui-teal: #2e7d6e;
 
-  --ui-radius-control: 10px;
-  --ui-radius-card: 14px;
+  --ui-radius-control: 12px;       /* boxes; buttons, tabs and nav are explicit pills */
+  --ui-radius-field: 12px;
+  --ui-radius-card: 20px;
   --ui-radius-pill: 999px;
 
   --ui-dur-fast: 120ms;
@@ -26,139 +32,139 @@
   --ui-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ui-ease-in: cubic-bezier(0.4, 0, 1, 1);
 
-  --ui-font: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ui-font: "Schibsted Grotesk", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --ui-font-serif: "Spectral", "Iowan Old Style", Georgia, "Times New Roman", serif;
   --ui-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --ui-sidebar-w: 256px;
-  --ui-topbar-h: 56px;
+  --ui-sidebar-w: 248px;
+  --ui-topbar-h: 60px;
 }
 
 :root,
 [data-theme="light"] {
   color-scheme: light;
-  --ui-page: #f7f7f9;
-  --ui-surface: #ffffff;
-  --ui-subtle: #f3f4f6;
-  --ui-hover: #f3f4f6;
-  --ui-active: #e5e7eb;
-  --ui-border: #e4e4e9;
-  --ui-border-strong: #d4d4dc;
-  --ui-border-input: #8a8a96;
-  --ui-text: #16161d;
-  --ui-text-muted: #4f4f5c;
-  --ui-text-subtle: #6e6e7a;
+  --ui-page: #f8f7f3;              /* Parchment */
+  --ui-surface: #ffffff;           /* Paper */
+  --ui-subtle: #f2f0ea;            /* Warm mist */
+  --ui-hover: #f1efe9;
+  --ui-active: #e7e4dc;
+  --ui-border: #e7e4dc;            /* Hairline */
+  --ui-border-strong: #d5d1c6;
+  --ui-border-input: #8d8a82;
+  --ui-text: #17191c;              /* Ledger ink */
+  --ui-text-muted: #5b5f68;        /* Slate */
+  --ui-text-subtle: #72757d;
   --ui-accent-fg: #ffffff;
-  --ui-accent-hover: color-mix(in oklab, var(--ui-accent) 86%, black);
-  --ui-accent-soft: color-mix(in oklab, var(--ui-accent) 8%, var(--ui-surface));
-  --ui-accent-text: color-mix(in oklab, var(--ui-accent) 92%, black);
-  --ui-focus: var(--ui-accent);
-  --ui-danger: #dc2626;
+  --ui-accent-hover: #2a3356;
+  --ui-accent-soft: #e4f0ec;       /* Teal wash: the one chromatic surface */
+  --ui-accent-text: #145247;       /* Deep teal ink */
+  --ui-focus: #2e7d6e;
+  --ui-danger: #b3261e;
   --ui-danger-fg: #ffffff;
-  --ui-danger-soft: #fef2f2;
-  --ui-success: #0f766e;
-  --ui-success-soft: #effaf8;
-  --ui-warning: #b45309;
-  --ui-warning-soft: #fffbeb;
-  --ui-info: #1d4ed8;
-  --ui-info-soft: #eff6ff;
-  --ui-code-bg: #f3f4f6;
-  --ui-scrim: rgb(12 10 30 / 0.36);
-  --ui-shadow-float: 0 1px 2px rgb(22 22 29 / 0.06), 0 12px 32px -8px rgb(22 22 29 / 0.18);
-  --ui-shadow-raise: 0 1px 2px rgb(22 22 29 / 0.05), 0 1px 3px rgb(22 22 29 / 0.04);
-  --ui-sidebar-bg: #ffffff;
+  --ui-danger-soft: #f9ebe9;
+  --ui-success: #2f6b4f;
+  --ui-success-soft: #e9f1ec;
+  --ui-warning: #8a5a12;
+  --ui-warning-soft: #f6efe1;
+  --ui-info: #3e5c76;
+  --ui-info-soft: #eaeff4;
+  --ui-code-bg: #f2f0ea;
+  --ui-scrim: rgb(23 25 28 / 0.32);
+  --ui-shadow-float: 0 0 0 1px rgb(0 0 0 / 0.05), 0 4px 24px rgb(0 0 0 / 0.08);
+  --ui-shadow-raise: 0 1px 0 rgb(23 25 28 / 0.02);
+  --ui-sidebar-bg: #f8f7f3;
 
-  /* Academic semantics: attainment and evidence states. Text colours pass 4.5:1 on their soft fill. */
-  --ui-attained: #0f766e;
-  --ui-attained-soft: #e6f6f3;
-  --ui-gap: #be123c;
-  --ui-gap-soft: #fff1f3;
-  --ui-partial: #b45309;
-  --ui-partial-soft: #fff7e6;
-  --ui-descriptive: #4338ca;
-  --ui-descriptive-soft: #eef0ff;
-  --ui-formative: #0369a1;
-  --ui-formative-soft: #ecf7fd;
-  --ui-not-graded: #6e6e7a;
-  --ui-not-graded-soft: #f3f4f6;
+  --ui-attained: #2f6b4f;
+  --ui-attained-soft: #e9f1ec;
+  --ui-gap: #a8321f;
+  --ui-gap-soft: #f8ebe8;
+  --ui-partial: #8a5a12;
+  --ui-partial-soft: #f6efe1;
+  --ui-descriptive: #3e5c76;
+  --ui-descriptive-soft: #eaeff4;
+  --ui-formative: #145247;
+  --ui-formative-soft: #e4f0ec;
+  --ui-not-graded: #72757d;
+  --ui-not-graded-soft: #f2f0ea;
 
-  /* Heatmap ramp, 0 % → 100 % attainment (diverging around the threshold: rose → amber → teal). */
-  --ui-heat-0: #fde2e6;
-  --ui-heat-1: #fdebd3;
-  --ui-heat-2: #f6f1d0;
-  --ui-heat-3: #d5efe8;
-  --ui-heat-4: #a9e0d4;
-  --ui-heat-text: #16161d;
+  /* Heatmap ramp: muted, editorial (gap → threshold → attained). */
+  --ui-heat-0: #f1d8d1;
+  --ui-heat-1: #f1e2cc;
+  --ui-heat-2: #eeead8;
+  --ui-heat-3: #d8e8df;
+  --ui-heat-4: #b9d7c8;
+  --ui-heat-text: #17191c;
 
-  /* Chart series. */
-  --ui-chart-1: #4f46e5;
-  --ui-chart-2: #0d9488;
-  --ui-chart-3: #d97706;
-  --ui-chart-4: #db2777;
-  --ui-chart-5: #0284c7;
-  --ui-chart-grid: #e7e7ec;
-  --ui-chart-axis: #6e6e7a;
+  /* Chart series: ink, teal, clay, slate, ochre. */
+  --ui-chart-1: #1b2340;
+  --ui-chart-2: #2e7d6e;
+  --ui-chart-3: #c9876a;
+  --ui-chart-4: #686c77;
+  --ui-chart-5: #8a5a12;
+  --ui-chart-grid: #ebe8e1;
+  --ui-chart-axis: #72757d;
 }
 
 .dark,
 [data-theme="dark"] {
   color-scheme: dark;
-  --ui-page: #0a0a12;
-  --ui-surface: #12121c;
-  --ui-subtle: #1a1a26;
-  --ui-hover: #1e1e2b;
-  --ui-active: #282838;
-  --ui-border: #262636;
-  --ui-border-strong: #33334a;
-  --ui-border-input: #6e6e82;
-  --ui-text: #f5f5f8;
-  --ui-text-muted: #a8a8b8;
-  --ui-text-subtle: #8a8a9c;
-  --ui-accent: #6366f1;
-  --ui-accent-fg: #ffffff;
-  --ui-accent-hover: color-mix(in oklab, var(--ui-accent) 84%, white);
-  --ui-accent-soft: color-mix(in oklab, var(--ui-accent) 18%, var(--ui-surface));
-  --ui-accent-text: color-mix(in oklab, var(--ui-accent) 40%, white);
-  --ui-focus: color-mix(in oklab, var(--ui-accent) 55%, white);
-  --ui-danger: #f87171;
-  --ui-danger-fg: #16161d;
-  --ui-danger-soft: #2a1418;
-  --ui-success: #2dd4bf;
-  --ui-success-soft: #0c2724;
-  --ui-warning: #fbbf24;
-  --ui-warning-soft: #2a2010;
-  --ui-info: #60a5fa;
-  --ui-info-soft: #101e36;
-  --ui-code-bg: #0c0c14;
+  --ui-page: #121317;
+  --ui-surface: #18191e;
+  --ui-subtle: #1f2127;
+  --ui-hover: #22242b;
+  --ui-active: #2b2e36;
+  --ui-border: #2a2c33;
+  --ui-border-strong: #383b44;
+  --ui-border-input: #6f727b;
+  --ui-text: #f1efe9;
+  --ui-text-muted: #aaacb3;
+  --ui-text-subtle: #8f929a;
+  --ui-accent: #ebe8df;            /* Light ink pill on dark paper */
+  --ui-accent-fg: #121317;
+  --ui-accent-hover: #ffffff;
+  --ui-accent-soft: #15302b;
+  --ui-accent-text: #8fd2c1;
+  --ui-focus: #8fd2c1;
+  --ui-danger: #f08a7c;
+  --ui-danger-fg: #121317;
+  --ui-danger-soft: #2c1714;
+  --ui-success: #7cc4a0;
+  --ui-success-soft: #14261d;
+  --ui-warning: #e0b15e;
+  --ui-warning-soft: #2a2110;
+  --ui-info: #9bb7d1;
+  --ui-info-soft: #172230;
+  --ui-code-bg: #0e0f12;
   --ui-scrim: rgb(0 0 0 / 0.6);
-  --ui-shadow-float: 0 1px 2px rgb(0 0 0 / 0.5), 0 16px 40px -12px rgb(0 0 0 / 0.7);
-  --ui-shadow-raise: 0 1px 2px rgb(0 0 0 / 0.4);
-  --ui-sidebar-bg: #0e0e17;
+  --ui-shadow-float: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+  --ui-shadow-raise: 0 1px 0 rgb(0 0 0 / 0.2);
+  --ui-sidebar-bg: #121317;
 
-  --ui-attained: #2dd4bf;
-  --ui-attained-soft: #0c2724;
-  --ui-gap: #fb7185;
-  --ui-gap-soft: #2c1219;
-  --ui-partial: #fbbf24;
-  --ui-partial-soft: #2a2010;
-  --ui-descriptive: #a5b4fc;
-  --ui-descriptive-soft: #1c1c3a;
-  --ui-formative: #7dd3fc;
-  --ui-formative-soft: #0c2230;
-  --ui-not-graded: #8a8a9c;
-  --ui-not-graded-soft: #1a1a26;
+  --ui-attained: #7cc4a0;
+  --ui-attained-soft: #14261d;
+  --ui-gap: #f08a7c;
+  --ui-gap-soft: #2c1714;
+  --ui-partial: #e0b15e;
+  --ui-partial-soft: #2a2110;
+  --ui-descriptive: #9bb7d1;
+  --ui-descriptive-soft: #172230;
+  --ui-formative: #8fd2c1;
+  --ui-formative-soft: #15302b;
+  --ui-not-graded: #8f929a;
+  --ui-not-graded-soft: #1f2127;
 
-  --ui-heat-0: #4a1a26;
-  --ui-heat-1: #4a3216;
-  --ui-heat-2: #3d3a1a;
-  --ui-heat-3: #134239;
-  --ui-heat-4: #17604f;
-  --ui-heat-text: #f5f5f8;
+  --ui-heat-0: #47211c;
+  --ui-heat-1: #43321a;
+  --ui-heat-2: #3a3820;
+  --ui-heat-3: #1d3a2f;
+  --ui-heat-4: #24563f;
+  --ui-heat-text: #f1efe9;
 
-  --ui-chart-1: #818cf8;
-  --ui-chart-2: #2dd4bf;
-  --ui-chart-3: #fbbf24;
-  --ui-chart-4: #f472b6;
-  --ui-chart-5: #38bdf8;
-  --ui-chart-grid: #262636;
-  --ui-chart-axis: #8a8a9c;
+  --ui-chart-1: #ebe8df;
+  --ui-chart-2: #8fd2c1;
+  --ui-chart-3: #e0a584;
+  --ui-chart-4: #9a9da6;
+  --ui-chart-5: #e0b15e;
+  --ui-chart-grid: #2a2c33;
+  --ui-chart-axis: #8f929a;
 }

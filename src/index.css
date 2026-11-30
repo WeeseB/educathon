@@ -11,7 +11,8 @@
  */
 @theme inline {
   --font-sans: var(--ui-font);
-  --font-display: var(--ui-font);
+  --font-display: var(--ui-font-serif);
+  --font-serif: var(--ui-font-serif);
   --font-mono: var(--ui-font-mono);
 
   --color-page: var(--ui-page);
@@ -67,6 +68,7 @@
 
   --radius-control: var(--ui-radius-control);
   --radius-card: var(--ui-radius-card);
+  --radius-field: var(--ui-radius-field);
   --shadow-float: var(--ui-shadow-float);
   --shadow-raise: var(--ui-shadow-raise);
   --ease-ui-out: var(--ui-ease-out);
@@ -83,29 +85,29 @@
  * brand indigo. New code uses the semantic classes above instead.
  */
 @theme {
-  --color-slate-50: #f7f7f9;
-  --color-slate-100: #f0f0f4;
-  --color-slate-200: #e4e4e9;
-  --color-slate-300: #d0d0d9;
-  --color-slate-400: #9c9cab;
-  --color-slate-500: #6e6e7a;
-  --color-slate-600: #4f4f5c;
-  --color-slate-700: #33334a;
-  --color-slate-800: #1e1e2b;
-  --color-slate-900: #12121c;
-  --color-slate-950: #0a0a12;
+  --color-slate-50: #f8f7f3;
+  --color-slate-100: #f2f0ea;
+  --color-slate-200: #e7e4dc;
+  --color-slate-300: #d5d1c6;
+  --color-slate-400: #a19e96;
+  --color-slate-500: #72757d;
+  --color-slate-600: #5b5f68;
+  --color-slate-700: #3a3d44;
+  --color-slate-800: #24262b;
+  --color-slate-900: #18191e;
+  --color-slate-950: #121317;
 
-  --color-indigo-50: #eef0ff;
-  --color-indigo-100: #e0e3ff;
-  --color-indigo-200: #c7cbfe;
-  --color-indigo-300: #a5acfc;
-  --color-indigo-400: #818cf8;
-  --color-indigo-500: #6366f1;
-  --color-indigo-600: #4338ca;
-  --color-indigo-700: #3730a3;
-  --color-indigo-800: #2e2a85;
-  --color-indigo-900: #1e1b4b;
-  --color-indigo-950: #15123a;
+  --color-indigo-50: #eef0f5;
+  --color-indigo-100: #dfe3ec;
+  --color-indigo-200: #c3cad9;
+  --color-indigo-300: #9aa5bf;
+  --color-indigo-400: #6f7c9c;
+  --color-indigo-500: #4b587a;
+  --color-indigo-600: #2f3a5c;
+  --color-indigo-700: #232c4b;
+  --color-indigo-800: #1b2340;
+  --color-indigo-900: #151b33;
+  --color-indigo-950: #0e1224;
 
   --color-emerald-50: #effaf8;
   --color-emerald-100: #d5f2ec;
@@ -138,9 +140,8 @@
     min-height: 100dvh;
   }
 
-  h1, h2, h3, h4, .font-display {
-    font-family: var(--ui-font);
-    letter-spacing: -0.012em;
+  .font-display {
+    font-family: var(--ui-font-serif);
   }
 
   code, pre, .font-mono {
@@ -163,6 +164,31 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+/*
+ * Editorial headings (ALMANAC): Spectral, regular weight. Unlayered on purpose so legacy
+ * `font-bold` / `font-semibold` utilities on headings don't fake-bold the serif.
+ */
+h1,
+h2,
+h3 {
+  font-family: var(--ui-font-serif);
+  font-weight: 400;
+  letter-spacing: -0.012em;
+}
+h4 {
+  font-family: var(--ui-font-serif);
+  font-weight: 500;
+}
+
+/* Hero figures: Spectral light italic (ALMANAC `.al-num`). */
+.figure-num {
+  font-family: var(--ui-font-serif);
+  font-style: italic;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  font-variant-numeric: lining-nums tabular-nums;
 }
 
 /* Floating layers (menus, popovers, dialogs) animate with Base UI's starting/ending styles. */

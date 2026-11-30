@@ -613,7 +613,7 @@ export const TeacherDashboardPage: React.FC = () => {
       sidebarTop={
         sessions.length > 0 ? (
           <label className="block space-y-1.5">
-            <span className="block text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Active Classroom')}</span>
+            <span className="block text-[12px] font-medium text-faint">{t('Active Classroom')}</span>
             <SelectField value={activeSession?.id ?? ''} onChange={(e) => setActiveSessionId(e.target.value)} className="w-full">
               {sessions.map((s) => (
                 <option key={s.id} value={s.id}>

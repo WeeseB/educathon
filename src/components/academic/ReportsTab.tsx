@@ -295,7 +295,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
 
           <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
             <div className="min-w-0 space-y-1.5">
-              <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">
+              <p className="m-0 text-[12px] font-medium text-faint">
                 {course.institutionName}
               </p>
               <h2 className="m-0 text-2xl leading-tight font-semibold tracking-tight text-ink sm:text-[28px]">
@@ -733,7 +733,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           aria-labelledby="report-methodology"
           className="print-break-inside-avoid space-y-2 border-t border-line pt-5 text-[11.5px] leading-5 text-muted"
         >
-          <h3 id="report-methodology" className="m-0 flex items-center gap-2 text-xs font-semibold tracking-wide text-ink uppercase">
+          <h3 id="report-methodology" className="m-0 flex items-center gap-2 text-xs font-semibold text-ink">
             <Info className="size-3.5 text-faint" aria-hidden />
             <span className="text-accent-text tabular-nums">S{methodologyNumber}</span>
             {t('Methodology & Limitations Disclosure')}

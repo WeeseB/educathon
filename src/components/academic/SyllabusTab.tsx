@@ -95,7 +95,7 @@ export const SyllabusTab: React.FC<SyllabusTabProps> = ({ course, onUpdateCourse
       {/* Source syllabus & provenance */}
       <div className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-4">
-          <span className="flex size-11 shrink-0 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
+          <span className="hidden size-11 shrink-0 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
             <FileText className="size-5" aria-hidden />
           </span>
           <div className="min-w-0 space-y-1">

@@ -979,7 +979,7 @@ export const StudentPortalPage: React.FC = () => {
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                     placeholder="DEMO26"
                     aria-label={t('Session code')}
-                    className="h-11 flex-1 font-mono text-base tracking-[0.2em] uppercase"
+                    className="h-11 flex-1 font-mono text-base"
                   />
                   <Button type="submit" variant="primary" size="lg" className="h-11">
                     <QrCode aria-hidden />

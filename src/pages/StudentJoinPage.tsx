@@ -106,7 +106,7 @@ export const StudentJoinPage: React.FC = () => {
           <div className="rounded-card border border-line bg-surface p-5 shadow-raise sm:p-8">
             <div className="mb-6 space-y-3">
               <div className="flex items-center justify-between gap-3">
-                <span className="flex size-11 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
+                <span className="hidden size-11 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
                   <QrCode className="size-5" aria-hidden="true" />
                 </span>
                 <Badge tone="formative">{t('Classroom Participation')}</Badge>

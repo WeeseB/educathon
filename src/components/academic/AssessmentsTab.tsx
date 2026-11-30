@@ -630,7 +630,7 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold tracking-wide text-faint uppercase">
+                    <span className="text-[11px] font-semibold text-faint">
                       {typeLabel(a.type)} · {t('W{n}', { n: a.academicWeek })}
                     </span>
                     <Badge size="sm" tone={a.releaseStatus === 'published' ? 'attained' : 'partial'}>
@@ -714,7 +714,7 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
                 className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex min-w-0 gap-3.5">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
+                  <span className="hidden size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
                     <Sparkles className="size-5" aria-hidden />
                   </span>
                   <div className="min-w-0 space-y-1">
@@ -1326,7 +1326,7 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
                 className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="flex min-w-0 gap-3.5">
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
+                  <span className="hidden size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
                     <ClipboardList className="size-5" aria-hidden />
                   </span>
                   <div className="min-w-0 space-y-1">

@@ -3,10 +3,10 @@ import { cn } from "./cn";
 
 /** Field outline: --ui-border-input (3:1), accent ring on focus. */
 export const FIELD =
-  "w-full rounded-control border border-input bg-surface text-ink placeholder:text-faint outline-none transition-[border-color,box-shadow] duration-120 focus-visible:border-accent focus-visible:shadow-[0_0_0_3px_color-mix(in_oklab,var(--ui-accent)_22%,transparent)] focus-visible:outline-none";
+  "w-full rounded-field border border-line bg-subtle text-ink placeholder:text-faint outline-none transition-[border-color,background-color] duration-120 hover:bg-hover focus-visible:border-ink focus-visible:bg-surface focus-visible:outline-none aria-[invalid=true]:border-danger";
 
 export function Input({ className, ref, ...props }: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
-  return <input ref={ref} className={cn(FIELD, "h-9 px-3 text-sm", className)} {...props} />;
+  return <input ref={ref} className={cn(FIELD, "h-9 px-3.5 text-sm", className)} {...props} />;
 }
 
 export function Textarea({ className, ref, ...props }: TextareaHTMLAttributes<HTMLTextAreaElement> & { ref?: Ref<HTMLTextAreaElement> }) {

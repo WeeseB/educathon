@@ -217,7 +217,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
         <section className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
-              <p className="text-xs font-medium uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
+              <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400">
                 Active Classroom Session · Code {activeRow.session.code}
               </p>
               <h2 className="mt-1 text-xl font-display font-bold text-slate-900 dark:text-slate-50">
