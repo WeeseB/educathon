@@ -4,11 +4,18 @@ import {
   CheckCircle2,
   Clock,
   Compass,
+  Eye,
   Loader2,
+  Lock,
   RefreshCw,
   Send,
+  Users,
+  WifiOff,
 } from 'lucide-react';
 import { MathText } from '../components/MathText';
+import { useT } from '../i18n/t';
+import { Badge, type BadgeTone } from '../design/ui/Badge';
+import { ProgressBar, cn } from '../design/components';
 import type {
   ClassroomParticipant,
   ConfidenceLevel,
@@ -34,6 +41,7 @@ export const StudentClassroomPage: React.FC = () => {
   const { sessionId } = useParams<{ sessionId: string }>();
   const location = useLocation();
   const navigate = useNavigate();
+  const t = useT();
 
   const routeState = (location.state || {}) as {
     participant?: ClassroomParticipant;
@@ -219,34 +227,54 @@ export const StudentClassroomPage: React.FC = () => {
 
   if (loading || !publicState || !studentSession) {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center bg-[#F8FAFC] dark:bg-[#0B1120] p-6 text-slate-700 dark:text-slate-300">
-        <Loader2 className="w-7 h-7 animate-spin text-indigo-600 mb-3" aria-hidden="true" />
-        <p className="text-sm font-medium">Connecting to classroom...</p>
+      <div className="flex min-h-screen flex-col items-center justify-center bg-page p-6 text-muted">
+        <Loader2 className="mb-3 size-7 animate-spin text-accent-text" aria-hidden="true" />
+        <p className="m-0 text-sm font-medium" role="status">
+          {t('Connecting to classroom...')}
+        </p>
       </div>
     );
   }
 
   const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
+  const confidenceLabel: Record<ConfidenceLevel, string> = {
+    not_sure: t('Not sure'),
+    somewhat_sure: t('Somewhat sure'),
+    very_sure: t('Very sure'),
+  };
+
+  const stateBadge: Record<string, { tone: BadgeTone; label: string }> = {
+    CREATED: { tone: 'accent', label: t('Lobby') },
+    LOBBY: { tone: 'accent', label: t('Lobby') },
+    QUESTION_ACTIVE: { tone: 'attained', label: t('Answering open') },
+    QUESTION_CLOSED: { tone: 'partial', label: t('Submissions closed') },
+    RESULTS: { tone: 'formative', label: t('Results released') },
+    COMPLETED: { tone: 'neutral', label: t('Session complete') },
+  };
+  const currentBadge = stateBadge[publicState.state] ?? { tone: 'neutral' as BadgeTone, label: publicState.state };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      {/* Compact Mobile-First Header (well under 15% mobile height) */}
-      <header className="sticky top-0 z-20 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 px-4 py-3">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
+    <div className="flex min-h-screen flex-col bg-page text-ink">
+      {/* Compact mobile-first header (well under 15% of mobile height) */}
+      <header className="sticky top-0 z-20 border-b border-line bg-surface/90 px-4 py-2.5 backdrop-blur-md">
+        <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-sm font-display font-bold text-slate-900 dark:text-white truncate">
-              {publicState.title}
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <p className="m-0 truncate text-sm font-semibold text-ink">{publicState.title}</p>
+            <p className="m-0 truncate text-xs text-faint">
               {publicState.subject} · {publicState.topic}
             </p>
           </div>
-          <div className="text-right shrink-0">
-            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              {studentSession.displayName}
-            </p>
-            <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {publicState.code}
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <Badge tone={currentBadge.tone} size="sm">
+              {publicState.state === 'QUESTION_ACTIVE' && (
+                <span className="size-1.5 animate-pulse rounded-full bg-current motion-reduce:animate-none" aria-hidden />
+              )}
+              {currentBadge.label}
+            </Badge>
+            <p className="m-0 max-w-[9rem] truncate text-[11px] text-faint">
+              <span className="font-medium text-muted">{studentSession.displayName}</span>
+              <span className="font-mono"> · {publicState.code}</span>
             </p>
           </div>
         </div>
@@ -255,103 +283,111 @@ export const StudentClassroomPage: React.FC = () => {
       {connectionWarning && (
         <div
           role="status"
-          className="bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800 px-4 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-center gap-2"
+          className="flex items-center justify-center gap-2 border-b border-partial/25 bg-partial-soft px-4 py-2 text-xs text-ink"
         >
+          <WifiOff className="size-3.5 shrink-0 text-partial" aria-hidden="true" />
           <span>{connectionWarning}</span>
           <button
             type="button"
             onClick={() => void fetchLatestState()}
-            className="inline-flex items-center gap-1 underline font-medium"
+            className="inline-flex min-h-8 items-center gap-1 rounded-control px-2 font-medium text-partial underline hover:bg-surface/60"
           >
-            <RefreshCw className="w-3 h-3" aria-hidden="true" />
-            Refresh
+            <RefreshCw className="size-3" aria-hidden="true" />
+            {t('Refresh')}
           </button>
         </div>
       )}
 
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-6 sm:py-10 flex flex-col">
+      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 py-5 sm:py-10">
         {/* STATE 1: LOBBY */}
         {(publicState.state === 'CREATED' || publicState.state === 'LOBBY') && (
-          <div className="my-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center">
-            <div className="w-12 h-12 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+          <div className="my-auto rounded-card border border-line bg-surface p-6 text-center shadow-raise sm:p-8">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-attained-soft text-attained">
+              <CheckCircle2 className="size-7" aria-hidden="true" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-display font-bold text-slate-900 dark:text-white mb-2">
-              You&apos;re in the classroom
+            <Badge tone="accent" className="mb-3">
+              {t('Lobby')}
+            </Badge>
+            <h1 className="m-0 mb-2 text-xl font-semibold tracking-tight text-ink sm:text-2xl">
+              {t('You’re in the classroom')}
             </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-              Joined as <strong className="text-slate-900 dark:text-white">{studentSession.displayName}</strong> ·{' '}
-              <span className="tabular-nums">{publicState.participantCount}</span> participant
-              {publicState.participantCount === 1 ? '' : 's'} connected.
+            <p className="m-0 mb-6 text-sm text-muted">
+              {t('Joined as')} <strong className="text-ink">{studentSession.displayName}</strong>
             </p>
 
-            <div className="bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg p-4 mb-6 text-left text-sm space-y-1.5">
-              <p>
-                <span className="text-slate-500 dark:text-slate-400">Subject:</span>{' '}
-                <span className="font-medium">{publicState.subject}</span>
-              </p>
-              <p>
-                <span className="text-slate-500 dark:text-slate-400">Topic:</span>{' '}
-                <span className="font-medium">{publicState.topic}</span>
-              </p>
+            <div className="mb-6 grid grid-cols-1 gap-2 text-left text-sm sm:grid-cols-3">
+              <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
+                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Subject')}</p>
+                <p className="m-0 mt-0.5 truncate font-medium text-ink">{publicState.subject}</p>
+              </div>
+              <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
+                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Topic')}</p>
+                <p className="m-0 mt-0.5 truncate font-medium text-ink">{publicState.topic}</p>
+              </div>
+              <div className="min-w-0 rounded-control border border-line bg-subtle px-3.5 py-3">
+                <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Connected')}</p>
+                <p className="m-0 mt-0.5 flex items-center gap-1.5 font-medium text-ink tabular-nums">
+                  <Users className="size-3.5 text-faint" aria-hidden="true" />
+                  {publicState.participantCount}
+                </p>
+              </div>
             </div>
 
-            <div className="inline-flex items-center justify-center gap-2 text-sm text-indigo-700 dark:text-indigo-400 font-medium">
-              <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Waiting for your teacher to start the next question...</span>
+            <div className="inline-flex items-center justify-center gap-2 rounded-full bg-accent-soft px-4 py-2 text-sm font-medium text-accent-text">
+              <Clock className="size-4 shrink-0" aria-hidden="true" />
+              <span>{t('Waiting for your teacher to start the next question...')}</span>
             </div>
           </div>
         )}
 
         {/* STATE 2: QUESTION ACTIVE */}
         {publicState.state === 'QUESTION_ACTIVE' && publicState.activeQuestion && (
-          <div className="space-y-5">
-            {/* Progress indicator */}
-            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span className="font-medium text-indigo-700 dark:text-indigo-400 tabular-nums">
-                Question {publicState.activeQuestion.questionIndex} of{' '}
-                {publicState.activeQuestion.totalQuestions}
-                {publicState.activeQuestion.isVerification ? ' · Follow-up Check' : ''}
-              </span>
-              <span className="tabular-nums">
-                {publicState.activeResponseCount} of {publicState.participantCount} submitted
-              </span>
-            </div>
-
-            <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-indigo-600 transition-all duration-300"
-                style={{
-                  width: `${Math.round(
-                    (publicState.activeQuestion.questionIndex /
-                      Math.max(1, publicState.activeQuestion.totalQuestions)) *
-                      100
-                  )}%`,
-                }}
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-3 text-xs">
+                <span className="flex items-center gap-2 font-semibold text-accent-text tabular-nums">
+                  {t('Question {n} of {total}', {
+                    n: publicState.activeQuestion.questionIndex,
+                    total: publicState.activeQuestion.totalQuestions,
+                  })}
+                  {publicState.activeQuestion.isVerification && (
+                    <Badge tone="descriptive" size="sm">
+                      {t('Follow-up Check')}
+                    </Badge>
+                  )}
+                </span>
+                <span className="text-faint tabular-nums">
+                  {t('{n} of {total} submitted', {
+                    n: publicState.activeResponseCount,
+                    total: publicState.participantCount,
+                  })}
+                </span>
+              </div>
+              <ProgressBar
+                value={publicState.activeQuestion.questionIndex}
+                max={Math.max(1, publicState.activeQuestion.totalQuestions)}
+                label={t('Quiz progress')}
               />
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-7">
-              <h1 className="text-lg sm:text-xl font-display font-semibold text-slate-900 dark:text-white leading-snug mb-6">
+            <div className="rounded-card border border-line bg-surface p-5 shadow-raise sm:p-7">
+              <h1 className="m-0 mb-6 text-lg leading-snug font-semibold text-ink sm:text-xl">
                 <MathText text={publicState.activeQuestion.text} />
               </h1>
 
               {hasSubmittedActive ? (
-                <div className="py-6 text-center space-y-3">
-                  <div className="w-12 h-12 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto">
-                    <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+                <div className="space-y-3 py-6 text-center">
+                  <div className="mx-auto flex size-14 items-center justify-center rounded-full bg-attained-soft text-attained">
+                    <CheckCircle2 className="size-7" aria-hidden="true" />
                   </div>
-                  <h2 className="text-lg font-display font-bold text-slate-900 dark:text-white">
-                    Response recorded
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-sm mx-auto">
-                    Thank you! Your teacher will review the class responses and share the
-                    explanation once everyone has finished.
+                  <Badge tone="attained">{t('Response recorded')}</Badge>
+                  <p className="m-0 mx-auto max-w-sm text-sm text-muted">
+                    {t('Thank you! Your teacher will review the class responses and share the explanation once everyone has finished.')}
                   </p>
                 </div>
               ) : (
                 <div className="space-y-5">
-                  <div role="radiogroup" aria-label="Answer choices" className="space-y-3">
+                  <div role="radiogroup" aria-label={t('Answer choices')} className="space-y-2.5">
                     {publicState.activeQuestion.options.map((opt, idx) => {
                       const isSelected = selectedOptionId === opt.id;
                       return (
@@ -364,22 +400,22 @@ export const StudentClassroomPage: React.FC = () => {
                             setSelectedOptionId(opt.id);
                             if (submitError) setSubmitError(null);
                           }}
-                          className={`w-full min-h-[56px] text-left px-4 py-3.5 rounded-xl border transition-colors flex items-center gap-3.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600 ${
+                          className={cn(
+                            'flex min-h-[60px] w-full items-center gap-3.5 rounded-card border-2 px-4 py-3.5 text-left transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus',
                             isSelected
-                              ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-600 text-indigo-950 dark:text-indigo-100'
-                              : 'bg-slate-50/70 dark:bg-slate-950 border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:border-indigo-400'
-                          }`}
+                              ? 'border-accent bg-accent-soft text-ink'
+                              : 'border-line bg-surface text-ink hover:border-line-strong hover:bg-hover',
+                          )}
                         >
                           <span
-                            className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-mono font-semibold shrink-0 ${
-                              isSelected
-                                ? 'bg-indigo-700 text-white'
-                                : 'bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                            }`}
+                            className={cn(
+                              'flex size-9 shrink-0 items-center justify-center rounded-[10px] font-mono text-sm font-semibold',
+                              isSelected ? 'bg-accent text-accent-fg' : 'border border-line-strong bg-subtle text-muted',
+                            )}
                           >
                             {letters[idx] ?? idx + 1}
                           </span>
-                          <span className="text-base leading-snug">
+                          <span className="min-w-0 text-base leading-snug">
                             <MathText text={opt.text} />
                           </span>
                         </button>
@@ -387,28 +423,33 @@ export const StudentClassroomPage: React.FC = () => {
                     })}
                   </div>
 
-                  {/* Optional Teacher-Configurable Confidence Selector */}
+                  {/* Optional teacher-configurable confidence selector */}
                   {publicState.confidenceEnabled && (
-                    <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-                      <p className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2.5">
-                        How sure do you feel about this choice?{' '}
-                        <span className="text-slate-400">(optional)</span>
+                    <div className="border-t border-line pt-4">
+                      <p id="confidence-label" className="m-0 mb-2.5 text-xs font-medium text-muted">
+                        {t('How sure do you feel about this choice?')}{' '}
+                        <span className="text-faint">{t('(optional)')}</span>
                       </p>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div
+                        role="radiogroup"
+                        aria-labelledby="confidence-label"
+                        className="grid grid-cols-3 gap-1 rounded-card border border-line bg-subtle p-1"
+                      >
                         {CONFIDENCE_OPTIONS.map((c) => {
                           const active = confidence === c.value;
                           return (
                             <button
                               key={c.value}
                               type="button"
+                              role="radio"
+                              aria-checked={active}
                               onClick={() => setConfidence(active ? null : c.value)}
-                              className={`min-h-[44px] px-2.5 py-2 text-xs sm:text-sm font-medium rounded-lg border transition-colors ${
-                                active
-                                  ? 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 border-slate-900 dark:border-slate-100'
-                                  : 'bg-white dark:bg-slate-950 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-800 hover:border-slate-400'
-                              }`}
+                              className={cn(
+                                'min-h-11 rounded-control px-2 py-2 text-xs font-medium transition-colors duration-120 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-focus sm:text-sm',
+                                active ? 'bg-surface text-ink shadow-raise ring-1 ring-line-strong' : 'text-muted hover:text-ink',
+                              )}
                             >
-                              {c.label}
+                              {confidenceLabel[c.value]}
                             </button>
                           );
                         })}
@@ -417,10 +458,7 @@ export const StudentClassroomPage: React.FC = () => {
                   )}
 
                   {submitError && (
-                    <p
-                      role="alert"
-                      className="text-sm text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg p-3"
-                    >
+                    <p role="alert" className="m-0 rounded-control border border-gap/20 bg-gap-soft p-3 text-sm text-ink">
                       {submitError}
                     </p>
                   )}
@@ -429,10 +467,10 @@ export const StudentClassroomPage: React.FC = () => {
                     type="button"
                     disabled={!selectedOptionId || submitting}
                     onClick={handleSubmitResponse}
-                    className="w-full min-h-[52px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold text-white bg-indigo-700 hover:bg-indigo-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-xl transition-colors disabled:opacity-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+                    className="inline-flex min-h-[56px] w-full items-center justify-center gap-2 rounded-card bg-accent px-5 py-3 text-base font-semibold text-accent-fg transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-40"
                   >
-                    <Send className="w-4 h-4" aria-hidden="true" />
-                    {submitting ? 'Submitting...' : 'Submit Answer'}
+                    {submitting ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Send className="size-4" aria-hidden="true" />}
+                    {submitting ? t('Submitting...') : t('Submit Answer')}
                   </button>
                 </div>
               )}
@@ -442,17 +480,22 @@ export const StudentClassroomPage: React.FC = () => {
 
         {/* STATE 3: QUESTION CLOSED */}
         {publicState.state === 'QUESTION_CLOSED' && publicState.activeQuestion && (
-          <div className="my-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center">
-            <h1 className="text-xl font-display font-bold text-slate-900 dark:text-white mb-2">
-              Submissions closed
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              Your teacher is reviewing the class responses and will release the explanation
-              shortly.
+          <div className="my-auto rounded-card border border-line bg-surface p-6 text-center shadow-raise sm:p-8">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-partial-soft text-partial">
+              <Lock className="size-6" aria-hidden="true" />
+            </div>
+            <Badge tone="partial" className="mb-3">
+              {t('Submissions closed')}
+            </Badge>
+            <h1 className="m-0 mb-2 text-xl font-semibold tracking-tight text-ink">{t('Hold tight')}</h1>
+            <p className="m-0 mb-4 text-sm text-muted">
+              {t('Your teacher is reviewing the class responses and will release the explanation shortly.')}
             </p>
-            <p className="text-xs font-mono text-slate-500 tabular-nums">
-              {publicState.activeResponseCount} of {publicState.participantCount} responses
-              collected
+            <p className="m-0 font-mono text-xs text-faint tabular-nums">
+              {t('{n} of {total} responses collected', {
+                n: publicState.activeResponseCount,
+                total: publicState.participantCount,
+              })}
             </p>
           </div>
         )}
@@ -462,69 +505,71 @@ export const StudentClassroomPage: React.FC = () => {
           publicState.activeQuestion &&
           publicState.releasedSummary && (
             <div className="space-y-5">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 sm:p-7">
-                <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400 mb-2">
-                  Class Discussion · Question {publicState.activeQuestion.questionIndex}
-                </p>
-                <h1 className="text-lg sm:text-xl font-display font-semibold text-slate-900 dark:text-white mb-5">
+              <div className="rounded-card border border-line bg-surface p-5 shadow-raise sm:p-7">
+                <div className="mb-3 flex flex-wrap items-center gap-2">
+                  <Badge tone="formative">
+                    <Eye aria-hidden />
+                    {t('Results released')}
+                  </Badge>
+                  <span className="text-xs font-medium text-faint">
+                    {t('Class Discussion · Question {n}', { n: publicState.activeQuestion.questionIndex })}
+                  </span>
+                </div>
+                <h1 className="m-0 mb-5 text-lg font-semibold text-ink sm:text-xl">
                   <MathText text={publicState.activeQuestion.text} />
                 </h1>
 
-                <div className="space-y-3 mb-6">
+                <div className="mb-6 space-y-2.5">
                   {publicState.releasedSummary.diagnosticInsights.map((item, idx) => {
                     const isMyChoice =
                       lastSelectedByQuestion[publicState.activeQuestion!.id] === item.optionId;
                     return (
                       <div
                         key={item.optionId}
-                        className={`p-3.5 rounded-lg border ${
-                          item.isCorrect
-                            ? 'bg-emerald-50/70 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800'
-                            : 'bg-slate-50 dark:bg-slate-950 border-slate-200 dark:border-slate-800'
-                        }`}
+                        className={cn(
+                          'rounded-card border p-3.5',
+                          item.isCorrect ? 'border-attained/40 bg-attained-soft' : 'border-line bg-subtle',
+                          isMyChoice && !item.isCorrect && 'ring-2 ring-accent/40',
+                        )}
                       >
-                        <div className="flex items-center justify-between gap-3 mb-1.5">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="font-mono text-xs font-semibold text-slate-500">
-                              {letters[idx] ?? idx + 1}
-                            </span>
-                            <span className="text-sm font-medium text-slate-900 dark:text-white">
+                        <div className="mb-2 flex items-start justify-between gap-3">
+                          <div className="flex min-w-0 flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-faint">{letters[idx] ?? idx + 1}</span>
+                            <span className="text-sm font-medium text-ink">
                               <MathText text={item.optionText} />
                             </span>
                             {item.isCorrect && (
-                              <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                                Correct answer
-                              </span>
+                              <Badge tone="attained" size="sm">
+                                <CheckCircle2 aria-hidden />
+                                {t('Correct answer')}
+                              </Badge>
                             )}
                             {isMyChoice && (
-                              <span className="text-xs text-indigo-700 dark:text-indigo-400 font-medium">
-                                · Your choice
-                              </span>
+                              <Badge tone="accent" size="sm">
+                                {t('Your choice')}
+                              </Badge>
                             )}
                           </div>
-                          <span className="font-mono text-xs text-slate-600 dark:text-slate-400 tabular-nums shrink-0">
+                          <span className="shrink-0 font-mono text-xs text-muted tabular-nums">
                             {item.percentage}% ({item.count})
                           </span>
                         </div>
-                        <div className="h-1.5 w-full bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full ${
-                              item.isCorrect ? 'bg-emerald-600' : 'bg-indigo-500/70'
-                            }`}
-                            style={{ width: `${item.percentage}%` }}
-                          />
-                        </div>
+                        <ProgressBar
+                          value={item.percentage}
+                          tone={item.isCorrect ? 'attained' : 'accent'}
+                          label={`${letters[idx] ?? idx + 1} ${item.percentage}%`}
+                        />
                       </div>
                     );
                   })}
                 </div>
 
                 {publicState.releasedSummary.explanation && (
-                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
-                    <p className="text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">
-                      Explanation
+                  <div className="rounded-card border border-line bg-subtle p-4">
+                    <p className="m-0 mb-1 text-overline font-semibold tracking-[0.08em] text-faint uppercase">
+                      {t('Explanation')}
                     </p>
-                    <p className="text-sm text-slate-800 dark:text-slate-200 leading-relaxed">
+                    <p className="m-0 text-sm leading-relaxed text-ink">
                       <MathText text={publicState.releasedSummary.explanation} />
                     </p>
                   </div>
@@ -535,30 +580,32 @@ export const StudentClassroomPage: React.FC = () => {
 
         {/* STATE 5: COMPLETED */}
         {publicState.state === 'COMPLETED' && (
-          <div className="my-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 text-center">
-            <div className="w-12 h-12 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
+          <div className="my-auto rounded-card border border-line bg-surface p-6 text-center shadow-raise sm:p-8">
+            <div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-attained-soft text-attained">
+              <CheckCircle2 className="size-7" aria-hidden="true" />
             </div>
-            <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white mb-2">
-              Session complete
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-6">
-              Thank you for participating in <strong>{publicState.title}</strong>. Every response
-              helps your teacher tailor upcoming lessons to how the class thinks.
+            <Badge tone="neutral" className="mb-3">
+              {t('Session complete')}
+            </Badge>
+            <h1 className="m-0 mb-2 text-2xl font-semibold tracking-tight text-ink">{t('Thank you for taking part')}</h1>
+            <p className="m-0 mx-auto mb-6 max-w-md text-sm text-muted">
+              {t('Thank you for participating in {title}. Every response helps your teacher tailor upcoming lessons to how the class thinks.', {
+                title: publicState.title,
+              })}
             </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <div className="flex flex-col items-stretch justify-center gap-2.5 sm:flex-row sm:items-center">
               <Link
                 to="/careers"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-control bg-accent px-5 text-sm font-semibold text-accent-fg transition-colors hover:bg-accent-hover"
               >
-                <Compass className="w-4 h-4" aria-hidden="true" />
-                Explore Your Future (Optional)
+                <Compass className="size-4" aria-hidden="true" />
+                {t('Explore Your Future (Optional)')}
               </Link>
               <Link
                 to="/"
-                className="w-full sm:w-auto inline-flex items-center justify-center px-5 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
+                className="inline-flex min-h-12 items-center justify-center rounded-control border border-line bg-surface px-5 text-sm font-medium text-ink transition-colors hover:bg-hover"
               >
-                Back to Home
+                {t('Back to Home')}
               </Link>
             </div>
           </div>

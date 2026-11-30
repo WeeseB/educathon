@@ -11,22 +11,45 @@ import {
 } from 'recharts';
 import {
   AlertCircle,
+  BarChart3,
+  Brain,
   ChevronDown,
   ChevronUp,
+  Database,
   Info,
+  ListChecks,
+  Lock,
   Search,
   Sparkles,
   Target,
   UserCheck,
+  Users,
 } from 'lucide-react';
-import { EVIDENCE_STATE_META, EvidenceStateLabel } from '../EvidenceBadge';
+import { EVIDENCE_STATE_META } from '../EvidenceBadge';
 import { MathText } from '../MathText';
 import type {
   AiLearningInsight,
   ClassMisconceptionSummary,
   ClassroomAnalyticsReport,
   ClassroomSession,
+  EvidenceState,
 } from '../../types/domain';
+import { tooltipStyle, useChartTheme } from '../../design/chartTheme';
+import {
+  Callout,
+  DataFrame,
+  EmptyState,
+  Overline,
+  PageHeader,
+  SectionCard,
+  StatCard,
+  cn,
+} from '../../design/components';
+import { Badge, type BadgeTone } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Input } from '../../design/ui/Input';
+import { Tabs } from '../../design/ui/Tabs';
+import { useT } from '../../i18n/t';
 
 interface AnalyticsAndStudentsPanelProps {
   view: 'analytics' | 'students';
@@ -41,6 +64,33 @@ interface AnalyticsAndStudentsPanelProps {
   getAuthHeaders: () => Promise<Record<string, string>>;
 }
 
+/** Evidence state → heat token (red = strongest misconception signal, teal = improvement). */
+const EVIDENCE_HEAT: Record<EvidenceState, string> = {
+  repeated_indication: 'bg-heat-0 text-heat-text',
+  preliminary_indication: 'bg-heat-1 text-heat-text',
+  mixed_evidence: 'bg-heat-2 text-heat-text',
+  further_assessment_recommended: 'bg-subtle text-muted',
+  improvement_observed: 'bg-heat-4 text-heat-text',
+  insufficient_evidence: 'bg-not-graded-soft text-faint',
+};
+
+const EVIDENCE_TONE: Record<EvidenceState, BadgeTone> = {
+  repeated_indication: 'gap',
+  preliminary_indication: 'partial',
+  mixed_evidence: 'descriptive',
+  further_assessment_recommended: 'neutral',
+  improvement_observed: 'attained',
+  insufficient_evidence: 'not-graded',
+};
+
+const LEGEND_STATES: EvidenceState[] = [
+  'repeated_indication',
+  'preliminary_indication',
+  'mixed_evidence',
+  'improvement_observed',
+  'insufficient_evidence',
+];
+
 export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps> = ({
   view,
   session,
@@ -53,6 +103,8 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
   onStartIntervention,
   getAuthHeaders,
 }) => {
+  const t = useT();
+  const chart = useChartTheme();
   const [aiInsight, setAiInsight] = useState<AiLearningInsight | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -100,63 +152,42 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
     }
   };
 
-  // Explicit dataset selector banner (never silently mix live & synthetic data)
+  // Explicit dataset selector (never silently mix live & synthetic data)
   const datasetHeader = (
-    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-            {view === 'analytics' ? 'Classroom Learning Analytics' : 'Private Student Insights'}
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+    <div className="space-y-4">
+      <PageHeader
+        eyebrow={view === 'analytics' ? t('Class analytics') : t('Teacher private view')}
+        title={view === 'analytics' ? t('Classroom Learning Analytics') : t('Private Student Insights')}
+        description={
+          <>
             {view === 'analytics'
-              ? 'Evidence-graded diagnostic overview for '
-              : 'Private individual misconception provenance for '}
-            <span className="font-medium text-slate-800 dark:text-slate-200">{session.title}</span>
-          </p>
-        </div>
-
-        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-800 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
+              ? t('Evidence-graded diagnostic overview for')
+              : t('Private individual misconception provenance for')}{' '}
+            <span className="font-medium text-ink">{session.title}</span>
+          </>
+        }
+        actions={
+          <Tabs
+            variant="segmented"
+            size="sm"
+            label={t('Dataset')}
+            value={analyticsMode}
+            onChange={(mode) => {
               setAiInsight(null);
-              onChangeMode('live');
+              onChangeMode(mode);
             }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              analyticsMode === 'live'
-                ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Live Data
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAiInsight(null);
-              onChangeMode('synthetic_demo');
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              analyticsMode === 'synthetic_demo'
-                ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Synthetic Demo (16)
-          </button>
-        </div>
-      </div>
+            items={[
+              { value: 'live', label: t('Live Data'), icon: <Database /> },
+              { value: 'synthetic_demo', label: t('Synthetic Demo (16)'), icon: <Users /> },
+            ]}
+          />
+        }
+      />
 
       {analyticsMode === 'synthetic_demo' && (
-        <div className="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-          <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
-          <span>
-            <strong>Synthetic Demonstration Dataset Active:</strong> Showing 16 simulated classroom
-            participants across baseline questions and a post-intervention verification check.
-            Synthetic data is strictly isolated and never merged with live student responses.
-          </span>
-        </div>
+        <Callout tone="partial" icon={<Info />} title={t('Synthetic Demonstration Dataset Active')}>
+          {t('Showing 16 simulated classroom participants across baseline questions and a post-intervention verification check. Synthetic data is strictly isolated and never merged with live student responses.')}
+        </Callout>
       )}
     </div>
   );
@@ -165,8 +196,8 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
     return (
       <div className="space-y-6">
         {datasetHeader}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-          Loading classroom analytics...
+        <div className="rounded-card border border-line bg-surface p-10 text-center text-sm text-muted shadow-raise" role="status">
+          {t('Loading classroom analytics...')}
         </div>
       </div>
     );
@@ -177,26 +208,16 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
     return (
       <div className="space-y-6">
         {datasetHeader}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
-          <h3 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
-            No live responses recorded yet
-          </h3>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto leading-relaxed">
-            ConceptLens never invents classroom accuracy or misconception metrics when live student
-            answers have not been collected. Publish a question in Live Classroom, or switch to the
-            clearly labelled <strong>Synthetic Demo Dataset</strong> above to preview the diagnostic
-            heatmap, provenance cards, and intervention analytics.
-          </p>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => onChangeMode('synthetic_demo')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg transition-colors"
-            >
-              <span>Inspect Synthetic Demo Dataset</span>
-            </button>
-          </div>
-        </div>
+        <EmptyState
+          icon={<BarChart3 />}
+          title={t('No live responses recorded yet')}
+          description={t('ConceptLens never invents classroom accuracy or misconception metrics when live student answers have not been collected. Publish a question in Live Classroom, or switch to the clearly labelled Synthetic Demo Dataset above to preview the diagnostic heatmap, provenance cards, and intervention analytics.')}
+          action={
+            <Button variant="outline" onClick={() => onChangeMode('synthetic_demo')}>
+              <span>{t('Inspect Synthetic Demo Dataset')}</span>
+            </Button>
+          }
+        />
       </div>
     );
   }
@@ -205,247 +226,199 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
   // VIEW 1: CLASSROOM LEARNING ANALYTICS
   // =========================================================================
   if (view === 'analytics') {
-    const topicChartData = report.topicAccuracy.map((t) => ({
+    const topicChartData = report.topicAccuracy.map((ta) => ({
       name:
-        t.learningObjective.length > 34
-          ? `${t.learningObjective.slice(0, 34)}…`
-          : t.learningObjective,
-      fullObjective: t.learningObjective,
-      accuracy: t.accuracyPercent,
-      answered: t.answered,
-      correct: t.correct,
+        ta.learningObjective.length > 34
+          ? `${ta.learningObjective.slice(0, 34)}…`
+          : ta.learningObjective,
+      fullObjective: ta.learningObjective,
+      accuracy: ta.accuracyPercent,
+      answered: ta.answered,
+      correct: ta.correct,
     }));
+    const detectedCount = report.misconceptionSummaries.filter((m) => m.studentsWithSupportingEvidence > 0).length;
 
     return (
       <div className="space-y-6">
         {datasetHeader}
 
         {/* KPI Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Participants
-            </p>
-            <p className="mt-2 text-3xl font-display font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-              {report.totalParticipants}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {report.participationRatePercent}% item completion rate
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Overall Accuracy
-            </p>
-            <p className="mt-2 text-3xl font-display font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
-              {report.overallAccuracyPercent !== null ? `${report.overallAccuracyPercent}%` : '—'}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Across {report.totalResponses} submitted responses
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Questions Assessed
-            </p>
-            <p className="mt-2 text-3xl font-display font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-              {report.totalQuestions}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {report.learningObjectivesAssessed.length} learning objective
-              {report.learningObjectivesAssessed.length === 1 ? '' : 's'}
-            </p>
-          </div>
-
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Misconceptions Detected
-            </p>
-            <p className="mt-2 text-3xl font-display font-bold text-violet-700 dark:text-violet-400 tabular-nums">
-              {report.misconceptionSummaries.filter((m) => m.studentsWithSupportingEvidence > 0).length}
-            </p>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Deterministic evidence-graded signals
-            </p>
-          </div>
+        <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
+          <StatCard
+            label={t('Participants')}
+            value={report.totalParticipants}
+            icon={<Users />}
+            tone="accent"
+            hint={t('{n}% item completion rate', { n: report.participationRatePercent })}
+          />
+          <StatCard
+            label={t('Overall Accuracy')}
+            value={report.overallAccuracyPercent !== null ? report.overallAccuracyPercent : '—'}
+            unit={report.overallAccuracyPercent !== null ? '%' : undefined}
+            icon={<Target />}
+            tone="attained"
+            hint={t('Across {n} submitted responses', { n: report.totalResponses })}
+          />
+          <StatCard
+            label={t('Questions Assessed')}
+            value={report.totalQuestions}
+            icon={<ListChecks />}
+            tone="neutral"
+            hint={t('{n} learning objectives', { n: report.learningObjectivesAssessed.length })}
+          />
+          <StatCard
+            label={t('Misconceptions Detected')}
+            value={detectedCount}
+            icon={<Brain />}
+            tone={detectedCount > 0 ? 'gap' : 'neutral'}
+            hint={t('Deterministic evidence-graded signals')}
+          />
         </div>
 
         {/* Class Misconception Summary + Action Triggers */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <div>
-            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-              Class Misconception Summary
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Every count uses explicit assessed-student denominators. Click Investigate or Verify to
-              launch a targeted closed-loop intervention.
-            </p>
-          </div>
-
+        <SectionCard
+          title={t('Class Misconception Summary')}
+          description={t('Every count uses explicit assessed-student denominators. Click Investigate or Verify to launch a targeted closed-loop intervention.')}
+          padded={false}
+        >
           {report.misconceptionSummaries.length === 0 ? (
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              No diagnostic misconceptions were triggered across the answered items.
+            <p className="m-0 p-5 text-sm text-muted">
+              {t('No diagnostic misconceptions were triggered across the answered items.')}
             </p>
           ) : (
-            <div className="divide-y divide-slate-200 dark:divide-slate-800">
-              {report.misconceptionSummaries.map((m) => (
-                <div
-                  key={m.misconceptionId}
-                  className="py-4 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4"
-                >
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-mono text-indigo-700 dark:text-indigo-400 font-semibold">
-                        {m.misconceptionId}
-                      </span>
-                      <span>·</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
-                        {m.studentsWithSupportingEvidence} of {m.studentsAssessed} assessed students
-                      </span>
-                      {m.highConfidenceErrorCount > 0 && (
-                        <>
-                          <span>·</span>
-                          <span className="text-amber-700 dark:text-amber-400 font-medium tabular-nums">
-                            {m.highConfidenceErrorCount} high-confidence error
-                            {m.highConfidenceErrorCount === 1 ? '' : 's'}
-                          </span>
-                        </>
-                      )}
+            <ul className="m-0 list-none divide-y divide-line p-0">
+              {report.misconceptionSummaries.map((m) => {
+                const share = m.studentsAssessed > 0 ? Math.round((m.studentsWithSupportingEvidence / m.studentsAssessed) * 100) : 0;
+                return (
+                  <li key={m.misconceptionId} className="flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-start lg:justify-between">
+                    <div className="min-w-0 space-y-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-semibold text-accent-text">{m.misconceptionId}</span>
+                        <Badge size="sm" tone={share >= 40 ? 'gap' : share > 0 ? 'partial' : 'neutral'} className="tabular-nums">
+                          {t('{n} of {total} assessed students', { n: m.studentsWithSupportingEvidence, total: m.studentsAssessed })}
+                        </Badge>
+                        {m.highConfidenceErrorCount > 0 && (
+                          <Badge size="sm" tone="partial" className="tabular-nums">
+                            {t('{n} high-confidence errors', { n: m.highConfidenceErrorCount })}
+                          </Badge>
+                        )}
+                      </div>
+                      <h4 className="m-0 text-[15px] font-semibold text-ink">{m.title}</h4>
+                      <p className="m-0 text-sm leading-6 text-muted">{m.description}</p>
+                      <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1 pt-0.5 text-xs text-muted tabular-nums">
+                        <div className="flex gap-1"><dt>{t('Repeated indication')}:</dt><dd className="m-0 font-semibold text-ink">{m.studentsWithRepeatedIndication}</dd></div>
+                        <div className="flex gap-1"><dt>{t('Preliminary')}:</dt><dd className="m-0 font-semibold text-ink">{m.studentsWithPreliminaryIndication}</dd></div>
+                        <div className="flex gap-1"><dt>{t('Mixed evidence')}:</dt><dd className="m-0 font-semibold text-ink">{m.studentsWithMixedEvidence}</dd></div>
+                        <div className="flex gap-1"><dt>{t('Improvement observed')}:</dt><dd className="m-0 font-semibold text-attained">{m.studentsWithImprovementObserved}</dd></div>
+                      </dl>
                     </div>
-
-                    <h4 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      {m.title}
-                    </h4>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {m.description}
-                    </p>
-
-                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
-                      <span>Repeated indication: {m.studentsWithRepeatedIndication}</span>
-                      <span>Preliminary: {m.studentsWithPreliminaryIndication}</span>
-                      <span>Mixed evidence: {m.studentsWithMixedEvidence}</span>
-                      <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                        Improvement observed: {m.studentsWithImprovementObserved}
-                      </span>
+                    <div className="no-print shrink-0">
+                      <Button variant="primary" size="sm" onClick={() => onStartIntervention(m)}>
+                        <Target className="size-3.5" aria-hidden />
+                        <span>{t('Investigate & Verify Understanding')}</span>
+                      </Button>
                     </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onStartIntervention(m)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors"
-                    >
-                      <Target className="w-3.5 h-3.5" />
-                      <span>Investigate &amp; Verify Understanding</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  </li>
+                );
+              })}
+            </ul>
           )}
-        </div>
+        </SectionCard>
 
-        {/* Accessible Dual-Coded Misconception Heatmap (Misconceptions x Students) */}
+        {/* Misconception × student heatmap */}
         {report.misconceptionSummaries.length > 0 && (
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-              <div>
-                <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                  Misconception Evidence Matrix (Teacher Private View)
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Every cell encodes evidence state with both color and text. Click any student row
-                  to inspect exact answer provenance.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs">
-                <EvidenceStateLabel state="repeated_indication" compact />
-                <EvidenceStateLabel state="preliminary_indication" compact />
-                <EvidenceStateLabel state="mixed_evidence" compact />
-                <EvidenceStateLabel state="improvement_observed" compact />
-              </div>
-            </div>
+          <SectionCard
+            title={t('Misconception Evidence Matrix (Teacher Private View)')}
+            description={t('Every cell encodes evidence state with both color and text. Click any student row to inspect exact answer provenance.')}
+          >
+            <div className="space-y-3">
+              <ul className="m-0 flex list-none flex-wrap items-center gap-x-4 gap-y-2 p-0 text-xs text-muted" aria-label={t('Legend')}>
+                {LEGEND_STATES.map((state) => (
+                  <li key={state} className="flex items-center gap-1.5">
+                    <span className={cn('size-3 rounded-[4px] ring-1 ring-line ring-inset', EVIDENCE_HEAT[state])} aria-hidden />
+                    <span>{t(EVIDENCE_STATE_META[state].label)}</span>
+                  </li>
+                ))}
+              </ul>
 
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
-                    <th className="py-2.5 pr-4 font-semibold">Student</th>
-                    <th className="py-2.5 px-3 font-semibold text-right">Accuracy</th>
-                    {report.misconceptionSummaries.map((m) => (
-                      <th key={m.misconceptionId} className="py-2.5 px-3 font-semibold min-w-[150px]">
-                        <span className="block truncate max-w-[180px]" title={m.title}>
-                          {m.title}
-                        </span>
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
-                  {report.studentAnalytics.map((student) => (
-                    <tr
-                      key={student.participantId}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
-                    >
-                      <td className="py-2.5 pr-4">
-                        <button
-                          type="button"
-                          onClick={() => onJumpToStudent(student.participantId)}
-                          className="font-medium text-indigo-700 dark:text-indigo-400 hover:underline text-left"
-                        >
-                          {student.displayName}
-                        </button>
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
-                        {student.accuracyPercent !== null ? `${student.accuracyPercent}%` : '—'}
-                      </td>
-                      {report.misconceptionSummaries.map((m) => {
-                        const ev = student.misconceptions.find(
-                          (item) => item.misconceptionId === m.misconceptionId
-                        );
-                        const state = ev?.evidenceState ?? 'insufficient_evidence';
-                        const meta = EVIDENCE_STATE_META[state];
-                        return (
-                          <td key={m.misconceptionId} className="py-2 px-2">
-                            <button
-                              type="button"
-                              onClick={() => onJumpToStudent(student.participantId)}
-                              title={`${student.displayName} — ${m.title}: ${meta.label}`}
-                              className={`w-full px-2.5 py-1.5 rounded border text-left font-medium transition-opacity hover:opacity-90 ${meta.cellBgClass}`}
-                            >
-                              {meta.shortLabel}
-                            </button>
-                          </td>
-                        );
-                      })}
+              <DataFrame label={t('Misconception evidence matrix')} className="max-h-[520px]">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-surface">
+                    <tr className="border-b border-line text-muted">
+                      <th scope="col" className="sticky left-0 z-20 bg-surface py-2.5 pr-4 pl-4 font-semibold">{t('Student')}</th>
+                      <th scope="col" className="px-3 py-2.5 text-right font-semibold">{t('Accuracy')}</th>
+                      {report.misconceptionSummaries.map((m) => (
+                        <th key={m.misconceptionId} scope="col" className="min-w-[132px] px-2 py-2.5 font-semibold">
+                          <span className="block max-w-[170px] truncate" title={m.title}>
+                            {m.title}
+                          </span>
+                        </th>
+                      ))}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {report.studentAnalytics.map((student) => (
+                      <tr key={student.participantId} className="transition-colors hover:bg-hover">
+                        <th scope="row" className="sticky left-0 z-[1] bg-surface py-2 pr-4 pl-4 font-normal">
+                          <button
+                            type="button"
+                            onClick={() => onJumpToStudent(student.participantId)}
+                            className="text-left font-medium whitespace-nowrap text-accent-text hover:underline"
+                          >
+                            {student.displayName}
+                          </button>
+                        </th>
+                        <td className="px-3 py-2 text-right font-mono text-ink tabular-nums">
+                          {student.accuracyPercent !== null ? `${student.accuracyPercent}%` : '—'}
+                        </td>
+                        {report.misconceptionSummaries.map((m) => {
+                          const ev = student.misconceptions.find(
+                            (item) => item.misconceptionId === m.misconceptionId
+                          );
+                          const state = ev?.evidenceState ?? 'insufficient_evidence';
+                          const meta = EVIDENCE_STATE_META[state];
+                          return (
+                            <td key={m.misconceptionId} className="px-1.5 py-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onJumpToStudent(student.participantId)}
+                                title={`${student.displayName} — ${m.title}: ${t(meta.label)}`}
+                                className={cn(
+                                  'w-full rounded-[6px] px-2 py-1.5 text-left font-medium whitespace-nowrap transition-[filter] hover:brightness-95',
+                                  EVIDENCE_HEAT[state],
+                                )}
+                              >
+                                {t(meta.shortLabel)}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </DataFrame>
             </div>
-          </div>
+          </SectionCard>
         )}
 
         {/* Topic Accuracy Chart + Question Distributions */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-              Accuracy by Learning Objective
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Percentage of accurate responses grouped by curriculum objective.
-            </p>
-            <div className="mt-5 h-64">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <SectionCard
+            className="lg:col-span-5"
+            title={t('Accuracy by Learning Objective')}
+            description={t('Percentage of accurate responses grouped by curriculum objective.')}
+          >
+            <div className="h-64">
               <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={topicChartData} layout="vertical" margin={{ left: 12, right: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
-                  <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                  <YAxis type="category" dataKey="name" width={135} tick={{ fontSize: 11 }} />
+                <BarChart data={topicChartData} layout="vertical" margin={{ left: 4, right: 16 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} horizontal={false} />
+                  <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fontSize: 11, fill: chart.axis }} stroke={chart.grid} />
+                  <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11, fill: chart.axis }} stroke={chart.grid} />
                   <Tooltip
-                    formatter={(value) => [`${value ?? 0}%`, 'Accuracy']}
+                    contentStyle={tooltipStyle(chart)}
+                    cursor={{ fill: chart.grid, opacity: 0.4 }}
+                    formatter={(value) => [`${value ?? 0}%`, t('Accuracy')]}
                     labelFormatter={(_label, payload) =>
                       payload?.[0]?.payload?.fullObjective ?? ''
                     }
@@ -454,68 +427,59 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
                     {topicChartData.map((entry, idx) => (
                       <Cell
                         key={idx}
-                        fill={entry.accuracy >= 75 ? '#0D9488' : entry.accuracy >= 50 ? '#4338CA' : '#D97706'}
+                        fill={entry.accuracy >= 75 ? chart.attained : entry.accuracy >= 50 ? chart.series[0] : chart.partial}
                       />
                     ))}
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </SectionCard>
 
-          <div className="lg:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-            <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-              Per-Question Option Distribution
-            </h3>
-            <div className="space-y-5 max-h-[360px] overflow-y-auto pr-1">
+          <SectionCard className="lg:col-span-7" title={t('Per-Question Option Distribution')} padded={false}>
+            <div className="scroll-thin max-h-[360px] divide-y divide-line overflow-y-auto">
               {report.questionAnalytics.map((qa, qIdx) => (
-                <div
-                  key={qa.question.id}
-                  className="pb-4 border-b last:border-b-0 border-slate-200 dark:border-slate-800 space-y-2.5"
-                >
+                <div key={qa.question.id} className="space-y-2.5 px-5 py-4">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                      <span className="font-mono text-xs text-slate-500 dark:text-slate-400 mr-2">
-                        Q{qIdx + 1}
-                      </span>
+                    <div className="min-w-0 text-sm font-medium text-ink">
+                      <span className="mr-2 font-mono text-xs text-faint">Q{qIdx + 1}</span>
                       <MathText text={qa.question.text} />
                     </div>
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
-                      {qa.accuracyPercent !== null ? `${qa.accuracyPercent}% accurate` : 'No responses'} ·{' '}
-                      {qa.totalResponses}/{report.totalParticipants} answered
+                    <span className="shrink-0 text-xs font-semibold text-muted tabular-nums">
+                      {qa.accuracyPercent !== null ? t('{n}% accurate', { n: qa.accuracyPercent }) : t('No responses')} ·{' '}
+                      {t('{n}/{total} answered', { n: qa.totalResponses, total: report.totalParticipants })}
                     </span>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {qa.optionBreakdown.map((item, oIdx) => (
                       <div key={item.option.id} className="space-y-1">
-                        <div className="flex items-center justify-between text-xs gap-2">
-                          <span className="text-slate-700 dark:text-slate-300 truncate">
-                            {String.fromCharCode(65 + oIdx)}. <MathText text={item.option.text} />
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="min-w-0 truncate text-ink">
+                            <span className="font-mono text-faint">{String.fromCharCode(65 + oIdx)}.</span> <MathText text={item.option.text} />
                             {item.option.isCorrect && (
-                              <span className="ml-1.5 text-emerald-700 dark:text-emerald-400 font-semibold">
-                                (Correct)
-                              </span>
+                              <span className="ml-1.5 font-semibold text-attained">({t('Correct')})</span>
                             )}
                             {item.option.misconceptionId && (
-                              <span className="ml-1.5 font-mono text-[11px] text-violet-700 dark:text-violet-400">
+                              <span className="ml-1.5 font-mono text-[11px] text-accent-text">
                                 [{item.option.misconceptionId}]
                               </span>
                             )}
                           </span>
-                          <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
+                          <span className="shrink-0 font-mono text-muted tabular-nums">
                             {item.count} ({item.percentage}%)
                           </span>
                         </div>
-                        <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-subtle">
                           <div
-                            className={`h-full rounded-full ${
+                            className={cn(
+                              'h-full rounded-full',
                               item.option.isCorrect
-                                ? 'bg-emerald-600'
+                                ? 'bg-attained'
                                 : item.option.diagnosticStatus === 'diagnostic'
-                                  ? 'bg-violet-600'
-                                  : 'bg-slate-400'
-                            }`}
+                                  ? 'bg-gap'
+                                  : 'bg-line-strong',
+                            )}
                             style={{ width: `${item.percentage}%` }}
                           />
                         </div>
@@ -525,103 +489,75 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
                 </div>
               ))}
             </div>
-          </div>
+          </SectionCard>
         </div>
 
         {/* Anonymized AI Learning Insights */}
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                AI-Assisted Instructional Summary (Anonymized Aggregate Only)
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Sends strictly anonymized class misconception counts to Gemini — zero student names
-                or personal identifiers leave ConceptLens.
-              </p>
-            </div>
-            <button
-              type="button"
-              disabled={aiLoading}
-              onClick={() => void handleRequestAiInsights()}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50 shrink-0"
-            >
-              <Sparkles className="w-4 h-4" />
-              <span>{aiLoading ? 'Synthesizing Insights...' : 'Generate Anonymized AI Insights'}</span>
-            </button>
-          </div>
-
+        <SectionCard
+          title={
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="size-4 text-accent-text" aria-hidden />
+              {t('AI-Assisted Instructional Summary (Anonymized Aggregate Only)')}
+            </span>
+          }
+          description={t('Sends strictly anonymized class misconception counts to Gemini — zero student names or personal identifiers leave ConceptLens.')}
+          actions={
+            <Button variant="primary" size="sm" className="no-print" disabled={aiLoading} onClick={() => void handleRequestAiInsights()}>
+              <Sparkles className="size-4" aria-hidden />
+              <span>{aiLoading ? t('Synthesizing Insights...') : t('Generate Anonymized AI Insights')}</span>
+            </Button>
+          }
+        >
           {aiError && (
-            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{aiError}</span>
-            </div>
+            <Callout tone="gap" icon={<AlertCircle />}>
+              {aiError}
+            </Callout>
+          )}
+
+          {!aiInsight && !aiError && (
+            <p className="m-0 text-sm text-muted">
+              {t('Generate a summary to see an observation, interpretation and recommended intervention for this class.')}
+            </p>
           )}
 
           {aiInsight && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pt-2 border-t border-slate-200 dark:border-slate-800 text-sm">
-              <div className="space-y-3">
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-                    Observation
-                  </h4>
-                  <p className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
-                    {aiInsight.observation}
-                  </p>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Supporting Evidence
-                  </h4>
-                  <ul className="mt-1 list-disc list-inside space-y-1 text-slate-700 dark:text-slate-300">
+            <div className={cn('grid grid-cols-1 gap-5 text-sm md:grid-cols-2', aiError && 'mt-4')}>
+              <div className="space-y-4">
+                <InsightBlock label={t('Observation')} accent>
+                  <p className="m-0 leading-6 text-ink">{aiInsight.observation}</p>
+                </InsightBlock>
+                <InsightBlock label={t('Supporting Evidence')}>
+                  <ul className="m-0 list-disc space-y-1 pl-5 text-muted">
                     {aiInsight.supportingEvidence.map((item, idx) => (
                       <li key={idx}>{item}</li>
                     ))}
                   </ul>
-                </div>
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Possible Interpretation (Non-Diagnostic Hypothesis)
-                  </h4>
-                  <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {aiInsight.possibleInterpretation}
-                  </p>
-                </div>
+                </InsightBlock>
+                <InsightBlock label={t('Possible Interpretation (Non-Diagnostic Hypothesis)')}>
+                  <p className="m-0 leading-6 text-muted">{aiInsight.possibleInterpretation}</p>
+                </InsightBlock>
               </div>
-
-              <div className="space-y-3">
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
-                    Recommended Classroom Intervention
-                  </h4>
-                  <p className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
-                    {aiInsight.recommendedIntervention}
-                  </p>
+              <div className="space-y-4">
+                <div className="rounded-control border border-attained/20 bg-attained-soft p-3.5">
+                  <Overline className="text-attained">{t('Recommended Classroom Intervention')}</Overline>
+                  <p className="m-0 mt-1 leading-6 text-ink">{aiInsight.recommendedIntervention}</p>
                 </div>
-                <div>
-                  <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Verification Strategy
-                  </h4>
-                  <p className="mt-1 text-slate-700 dark:text-slate-300 leading-relaxed">
-                    {aiInsight.verificationStrategy}
-                  </p>
-                </div>
+                <InsightBlock label={t('Verification Strategy')}>
+                  <p className="m-0 leading-6 text-muted">{aiInsight.verificationStrategy}</p>
+                </InsightBlock>
                 {aiInsight.suggestedExercises.length > 0 && (
-                  <div>
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                      Targeted Practice Prompts
-                    </h4>
-                    <ul className="mt-1 list-disc list-inside space-y-1 text-slate-700 dark:text-slate-300">
+                  <InsightBlock label={t('Targeted Practice Prompts')}>
+                    <ul className="m-0 list-disc space-y-1 pl-5 text-muted">
                       {aiInsight.suggestedExercises.map((ex, idx) => (
                         <li key={idx}>{ex}</li>
                       ))}
                     </ul>
-                  </div>
+                  </InsightBlock>
                 )}
               </div>
             </div>
           )}
-        </div>
+        </SectionCard>
       </div>
     );
   }
@@ -633,134 +569,130 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
     <div className="space-y-6">
       {datasetHeader}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Student List Selector */}
-        <div className="lg:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Student list (table) */}
+        <div className="space-y-3 lg:col-span-5 xl:col-span-4">
           <div className="relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+            <Input
               value={studentSearch}
               onChange={(e) => setStudentSearch(e.target.value)}
-              placeholder="Filter participants..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              placeholder={t('Filter participants...')}
+              aria-label={t('Filter participants...')}
+              className="pl-9"
             />
           </div>
 
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
-            {filteredStudents.map((s) => {
-              const isSelected = activeStudent?.participantId === s.participantId;
-              const topFlag = s.misconceptions.find(
-                (m) =>
-                  m.evidenceState === 'repeated_indication' ||
-                  m.evidenceState === 'preliminary_indication' ||
-                  m.evidenceState === 'improvement_observed'
-              );
-              return (
-                <button
-                  key={s.participantId}
-                  type="button"
-                  onClick={() => onSelectStudent(s.participantId)}
-                  className={`w-full py-3 px-3 text-left rounded-lg transition-colors flex items-center justify-between gap-2 ${
-                    isSelected
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-900 dark:text-indigo-100'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-800 dark:text-slate-200'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate">{s.displayName}</p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                      {s.correctCount}/{s.answeredCount} accurate · {s.unansweredCount} unanswered
-                    </p>
-                  </div>
-                  {topFlag && <EvidenceStateLabel state={topFlag.evidenceState} compact />}
-                </button>
-              );
-            })}
-          </div>
+          <DataFrame label={t('Participants')} className="max-h-[560px] shadow-raise">
+            <table className="w-full border-collapse text-left text-[13px]">
+              <thead className="sticky top-0 z-10 bg-surface">
+                <tr className="border-b border-line text-xs text-muted">
+                  <th scope="col" className="px-3 py-2 font-semibold">{t('Student')}</th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">{t('Accurate')}</th>
+                  <th scope="col" className="px-3 py-2 font-semibold">{t('Signal')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {filteredStudents.map((s) => {
+                  const isSelected = activeStudent?.participantId === s.participantId;
+                  const topFlag = s.misconceptions.find(
+                    (m) =>
+                      m.evidenceState === 'repeated_indication' ||
+                      m.evidenceState === 'preliminary_indication' ||
+                      m.evidenceState === 'improvement_observed'
+                  );
+                  return (
+                    <tr
+                      key={s.participantId}
+                      aria-selected={isSelected}
+                      onClick={() => onSelectStudent(s.participantId)}
+                      className={cn('cursor-pointer transition-colors', isSelected ? 'bg-accent-soft' : 'hover:bg-hover')}
+                    >
+                      <td className="px-3 py-2.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectStudent(s.participantId);
+                          }}
+                          className={cn('block max-w-[11rem] truncate text-left font-medium', isSelected ? 'text-accent-text' : 'text-ink')}
+                        >
+                          {s.displayName}
+                        </button>
+                        <span className="block text-[11px] text-faint tabular-nums">
+                          {t('{n} unanswered', { n: s.unansweredCount })}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-mono text-ink tabular-nums">
+                        {s.correctCount}/{s.answeredCount}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        {topFlag ? (
+                          <Badge size="sm" tone={EVIDENCE_TONE[topFlag.evidenceState]}>
+                            {t(EVIDENCE_STATE_META[topFlag.evidenceState].shortLabel)}
+                          </Badge>
+                        ) : (
+                          <span className="text-faint">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </DataFrame>
         </div>
 
         {/* Selected Student Provenance Detail */}
-        <div className="lg:col-span-8 space-y-6">
+        <div className="space-y-6 lg:col-span-7 xl:col-span-8">
           {activeStudent ? (
             <>
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
-                    <UserCheck className="w-5 h-5 text-indigo-700 dark:text-indigo-400" />
-                    <div>
-                      <h3 className="text-lg font-display font-bold text-slate-900 dark:text-slate-50">
-                        {activeStudent.displayName}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Private educator view · Never projected or shown to other students
+              <SectionCard>
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-text">
+                      <UserCheck className="size-5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="m-0 truncate text-lg font-semibold text-ink">{activeStudent.displayName}</h3>
+                      <p className="m-0 flex items-center gap-1 text-xs text-muted">
+                        <Lock className="size-3" aria-hidden />
+                        {t('Private educator view · Never projected or shown to other students')}
                       </p>
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className="text-2xl font-display font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
+                    <span className="text-2xl font-semibold tracking-tight text-ink tabular-nums">
                       {activeStudent.accuracyPercent !== null
                         ? `${activeStudent.accuracyPercent}%`
                         : '—'}
                     </span>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                      {activeStudent.correctCount} correct · {activeStudent.incorrectCount}{' '}
-                      incorrect · {activeStudent.unansweredCount} unanswered
+                    <p className="m-0 text-xs text-muted tabular-nums">
+                      {t('{correct} correct · {incorrect} incorrect · {unanswered} unanswered', {
+                        correct: activeStudent.correctCount,
+                        incorrect: activeStudent.incorrectCount,
+                        unanswered: activeStudent.unansweredCount,
+                      })}
                     </p>
                   </div>
                 </div>
 
-                {/* Confidence Quadrant Breakdown */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                  <div className="p-3 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/80 dark:border-emerald-900">
-                    <p className="text-emerald-800 dark:text-emerald-300 font-medium">
-                      Correct · High Confidence
-                    </p>
-                    <p className="mt-1 text-xl font-bold text-emerald-900 dark:text-emerald-200 tabular-nums">
-                      {activeStudent.confidenceBreakdown.correctHigh}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">
-                      Correct · Uncertain
-                    </p>
-                    <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {activeStudent.confidenceBreakdown.correctLow}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900">
-                    <p className="text-amber-800 dark:text-amber-300 font-medium">
-                      Incorrect · High Confidence
-                    </p>
-                    <p className="mt-1 text-xl font-bold text-amber-900 dark:text-amber-200 tabular-nums">
-                      {activeStudent.confidenceBreakdown.incorrectHigh}
-                    </p>
-                  </div>
-                  <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700">
-                    <p className="text-slate-600 dark:text-slate-300 font-medium">
-                      Incorrect · Uncertain
-                    </p>
-                    <p className="mt-1 text-xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {activeStudent.confidenceBreakdown.incorrectLow}
-                    </p>
-                  </div>
+                {/* Confidence quadrant */}
+                <div className="mt-5 grid grid-cols-2 gap-3 border-t border-line pt-4 text-xs sm:grid-cols-4">
+                  <QuadrantTile label={t('Correct · High Confidence')} value={activeStudent.confidenceBreakdown.correctHigh} tone="attained" />
+                  <QuadrantTile label={t('Correct · Uncertain')} value={activeStudent.confidenceBreakdown.correctLow} />
+                  <QuadrantTile label={t('Incorrect · High Confidence')} value={activeStudent.confidenceBreakdown.incorrectHigh} tone="partial" />
+                  <QuadrantTile label={t('Incorrect · Uncertain')} value={activeStudent.confidenceBreakdown.incorrectLow} />
                 </div>
-              </div>
+              </SectionCard>
 
-              {/* Expandable Evidence Provenance Panels */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-                <div>
-                  <h4 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                    Misconception Evidence &amp; Response Provenance
-                  </h4>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Every signal is grounded in specific student answers — never opaque scores or
-                    permanent labels.
-                  </p>
-                </div>
-
+              <SectionCard
+                title={t('Misconception Evidence & Response Provenance')}
+                description={t('Every signal is grounded in specific student answers — never opaque scores or permanent labels.')}
+              >
                 {activeStudent.misconceptions.length === 0 ? (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">
-                    No misconception signals observed for this participant across answered items.
+                  <p className="m-0 text-sm text-muted">
+                    {t('No misconception signals observed for this participant across answered items.')}
                   </p>
                 ) : (
                   <div className="space-y-3">
@@ -768,96 +700,99 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
                       const key = `${activeStudent.participantId}-${ev.misconceptionId}`;
                       const open = Boolean(expandedProvenance[key]);
                       return (
-                        <div
-                          key={ev.misconceptionId}
-                          className="border border-slate-200 dark:border-slate-800 rounded-lg p-4 space-y-2.5"
-                        >
+                        <div key={ev.misconceptionId} className="print-break-inside-avoid space-y-2.5 rounded-control border border-line p-4">
                           <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div className="space-y-1">
-                              <EvidenceStateLabel state={ev.evidenceState} />
-                              <h5 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                                {ev.misconceptionTitle}
-                              </h5>
-                              <p className="text-xs text-slate-500 dark:text-slate-400">
-                                Supporting distinct items: {ev.supportingDistinctQuestions} ·
-                                Accurate relevant items: {ev.correctRelevantQuestions}
+                            <div className="min-w-0 space-y-1.5">
+                              <Badge tone={EVIDENCE_TONE[ev.evidenceState]}>{t(EVIDENCE_STATE_META[ev.evidenceState].label)}</Badge>
+                              <h5 className="m-0 text-sm font-semibold text-ink">{ev.misconceptionTitle}</h5>
+                              <p className="m-0 text-xs text-muted tabular-nums">
+                                {t('Supporting distinct items: {n}', { n: ev.supportingDistinctQuestions })} ·{' '}
+                                {t('Accurate relevant items: {n}', { n: ev.correctRelevantQuestions })}
                                 {ev.verificationCorrectCount > 0 &&
-                                  ` · Post-intervention verification accurate: ${ev.verificationCorrectCount}`}
+                                  ` · ${t('Post-intervention verification accurate: {n}', { n: ev.verificationCorrectCount })}`}
                               </p>
                             </div>
 
-                            <button
-                              type="button"
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="no-print"
+                              aria-expanded={open}
                               onClick={() =>
                                 setExpandedProvenance((prev) => ({ ...prev, [key]: !open }))
                               }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
                             >
-                              {open ? (
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                              <span>{open ? 'Hide Evidence' : `Inspect Provenance (${ev.provenance.length})`}</span>
-                            </button>
+                              {open ? <ChevronUp className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
+                              <span>{open ? t('Hide Evidence') : t('Inspect Provenance ({n})', { n: ev.provenance.length })}</span>
+                            </Button>
                           </div>
 
-                          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                            <strong className="text-slate-800 dark:text-slate-200">
-                              Suggested next step:
-                            </strong>{' '}
+                          <p className="m-0 text-xs leading-5 text-muted">
+                            <strong className="font-semibold text-ink">{t('Suggested next step')}:</strong>{' '}
                             {ev.recommendedIntervention}
                           </p>
 
                           {open && (
-                            <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+                            <ol className="m-0 mt-3 list-none space-y-2 border-t border-line p-0 pt-3">
                               {ev.provenance.map((p) => (
-                                <div
-                                  key={p.responseId}
-                                  className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs space-y-1"
-                                >
-                                  <div className="font-medium text-slate-900 dark:text-slate-100">
-                                    {p.isVerification ? '[Verification] ' : ''}
+                                <li key={p.responseId} className="space-y-1.5 rounded-control bg-subtle/60 p-3 text-xs">
+                                  <div className="flex flex-wrap items-start gap-1.5 font-medium text-ink">
+                                    {p.isVerification && <Badge size="sm" tone="formative">{t('Verification')}</Badge>}
                                     <MathText text={p.questionText} />
                                   </div>
-                                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+                                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted">
                                     <span>
-                                      Selected:{' '}
-                                      <strong
-                                        className={
-                                          p.isCorrect
-                                            ? 'text-emerald-700 dark:text-emerald-400'
-                                            : 'text-violet-700 dark:text-violet-400'
-                                        }
-                                      >
+                                      {t('Selected')}:{' '}
+                                      <strong className={p.isCorrect ? 'text-attained' : 'text-gap'}>
                                         <MathText text={p.selectedOptionText} />
                                       </strong>
                                     </span>
                                     <span>
-                                      Correct answer: <MathText text={p.correctOptionText} />
+                                      {t('Correct answer')}: <MathText text={p.correctOptionText} />
                                     </span>
                                     {p.confidence && (
-                                      <span>Confidence: {p.confidence.replace('_', ' ')}</span>
+                                      <span>{t('Confidence')}: {p.confidence.replace('_', ' ')}</span>
                                     )}
                                   </div>
-                                </div>
+                                </li>
                               ))}
-                            </div>
+                            </ol>
                           )}
                         </div>
                       );
                     })}
                   </div>
                 )}
-              </div>
+              </SectionCard>
             </>
           ) : (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
-              Select a student to view private evidence provenance.
-            </div>
+            <EmptyState icon={<UserCheck />} title={t('Select a student to view private evidence provenance.')} />
           )}
         </div>
       </div>
     </div>
   );
 };
+
+function InsightBlock({ label, accent, children }: { label: React.ReactNode; accent?: boolean; children: React.ReactNode }) {
+  return (
+    <div>
+      <Overline className={accent ? 'text-accent-text' : undefined}>{label}</Overline>
+      <div className="mt-1">{children}</div>
+    </div>
+  );
+}
+
+function QuadrantTile({ label, value, tone }: { label: React.ReactNode; value: number; tone?: 'attained' | 'partial' }) {
+  return (
+    <div
+      className={cn(
+        'rounded-control border p-3',
+        tone === 'attained' ? 'border-attained/20 bg-attained-soft' : tone === 'partial' ? 'border-partial/20 bg-partial-soft' : 'border-line bg-subtle/60',
+      )}
+    >
+      <p className={cn('m-0 font-medium', tone === 'attained' ? 'text-attained' : tone === 'partial' ? 'text-partial' : 'text-muted')}>{label}</p>
+      <p className="m-0 mt-1 text-xl font-semibold text-ink tabular-nums">{value}</p>
+    </div>
+  );
+}

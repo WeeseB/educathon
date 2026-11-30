@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowUpRight,
   BookOpen,
   Calendar,
@@ -12,7 +11,7 @@ import {
   Clock,
   Info,
   KeyRound,
-  LogOut,
+  LayoutDashboard,
   QrCode,
   ShieldCheck,
   Target,
@@ -28,11 +27,19 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { TopNav } from '../components/TopNav';
-import { BrandLogo } from '../components/BrandLogo';
 import { useApp } from '../context/AppContext';
 import { roundDisplay } from '../lib/outcomeEngine';
 import type { StudentCloSummary } from '../types/academic';
+import { StudentGapsDashboard } from '../components/student/StudentGapsDashboard';
+import { useChartTheme, tooltipStyle } from '../design/chartTheme';
+import { Callout, EmptyState, Overline, PageHeader, ProgressBar, SectionCard, cn } from '../design/components';
+import { AppShell, SidebarUser, type NavGroup } from '../design/shell/AppShell';
+import { AuthLayout } from '../design/shell/AuthLayout';
+import { Badge } from '../design/ui/Badge';
+import { Button } from '../design/ui/Button';
+import { Input } from '../design/ui/Input';
+import { Tabs } from '../design/ui/Tabs';
+import { useT } from '../i18n/t';
 
 interface DemoProfileHint {
   studentId: string;
@@ -155,6 +162,9 @@ export const StudentPortalPage: React.FC = () => {
     signOutStudent,
     getStudentAuthHeaders,
   } = useApp();
+  const t = useT();
+  const navigate = useNavigate();
+  const chart = useChartTheme();
 
   const [studentIdInput, setStudentIdInput] = useState('002026001');
   const [passwordInput, setPasswordInput] = useState('demo-student-2026');
@@ -254,144 +264,96 @@ export const StudentPortalPage: React.FC = () => {
 
   if (!isStudentAuthenticated) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-        <TopNav />
-        <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Login Form */}
-            <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-sm">
-              <div className="mb-6">
-                <BrandLogo variant="horizontal" size="sm" />
-                <h1 className="mt-4 font-display text-2xl font-bold text-[#1E1B4B] dark:text-white">
-                  Student Academic Portal
-                </h1>
-                <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-                  Sign in with your university-style Student ID and password to inspect released
-                  assessment marks, learning outcome progression, and areas to revisit.
-                </p>
-              </div>
-
-              <div className="mb-5 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 p-3 text-xs text-slate-600 dark:text-slate-300 flex items-start gap-2.5">
-                <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
-                <div>
-                  <p className="font-semibold text-slate-800 dark:text-slate-100">
-                    {providerLabel || 'Demonstration University Identity Provider'}
-                  </p>
-                  <p className="mt-0.5">
-                    ConceptLens never collects or forwards real Moodle passwords. Institutional SSO
-                    (OIDC / SAML / authorized Moodle OAuth) connects through this identity layer
-                    once authorized by a university.
-                  </p>
-                </div>
-              </div>
-
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="student-id-input"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1.5"
-                  >
-                    University Student ID (Leading Zeros Preserved)
-                  </label>
-                  <input
-                    id="student-id-input"
-                    type="text"
-                    value={studentIdInput}
-                    onChange={(e) => setStudentIdInput(e.target.value)}
-                    placeholder="e.g., 002026001"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="student-password-input"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1.5"
-                  >
-                    Password
-                  </label>
-                  <input
-                    id="student-password-input"
-                    type="password"
-                    value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  />
-                </div>
-
-                {loginError && (
-                  <div className="rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{loginError}</span>
-                  </div>
-                )}
-
+      <AuthLayout
+        audience={t('Student Portal')}
+        aside={
+          <>
+            <Overline className="text-teal-200">{t('Synthetic MGT 440 Demonstration Accounts')}</Overline>
+            <h2 className="mt-2 text-xl font-semibold tracking-tight text-white">{t('Explore four distinct student learning journeys')}</h2>
+            <p className="mt-1.5 text-sm text-indigo-200">
+              {t('All identities and marks are synthetic demonstration data. Password:')}{' '}
+              <code className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-xs text-white">{demoPasswordHint}</code>
+            </p>
+            <div className="mt-6 space-y-2">
+              {demoProfiles.map((p) => (
                 <button
-                  type="submit"
+                  key={p.studentId}
+                  type="button"
+                  onClick={() => void quickLoginDemo(p.studentId)}
                   disabled={submitting}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
+                  className="group w-full rounded-[12px] border border-white/10 bg-white/5 p-3.5 text-left transition-colors hover:border-teal-300/50 hover:bg-white/10 disabled:opacity-60"
                 >
-                  <KeyRound className="w-4 h-4" />
-                  {submitting ? 'Verifying credentials...' : 'Sign In to Student Portal'}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-white">
+                      {p.firstName} {p.lastName}
+                    </span>
+                    <span className="rounded-full bg-white/10 px-2 py-0.5 font-mono text-[11px] text-indigo-100">{p.studentId}</span>
+                  </div>
+                  <p className="mt-1 mb-0 text-xs leading-5 text-indigo-200">{p.description}</p>
                 </button>
-              </form>
-
-              <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500">
-                <span>Joining an impromptu classroom quiz?</span>
-                <Link
-                  to="/join"
-                  className="font-semibold text-teal-700 dark:text-teal-400 hover:underline inline-flex items-center gap-1"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  Join with Session Code
-                </Link>
-              </div>
+              ))}
             </div>
+          </>
+        }
+      >
+        <h1 className="m-0 text-2xl font-semibold tracking-tight text-ink">{t('Student Academic Portal')}</h1>
+        <p className="mt-2 text-sm leading-6 text-muted">
+          {t('Sign in with your Student ID and password to see released assessment marks, learning outcome progress, and areas to revisit.')}
+        </p>
 
-            {/* Synthetic Demo Student Personas */}
-            <div className="lg:col-span-6 space-y-4">
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
-                <p className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
-                  Synthetic MGT 440 Demonstration Accounts
-                </p>
-                <h2 className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Explore four distinct student learning journeys
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  All student identities and marks below are synthetic demonstration data for MGT
-                  440 Entrepreneurship (password: <code className="font-mono">{demoPasswordHint}</code>).
-                </p>
+        <Callout tone="neutral" icon={<ShieldCheck />} title={providerLabel || t('Demonstration University Identity Provider')} className="mt-5">
+          {t('ConceptLens never collects or forwards Moodle passwords. Institutional SSO (OIDC / SAML / authorized Moodle OAuth) connects through this identity layer once authorized by a university.')}
+        </Callout>
 
-                <div className="mt-4 space-y-2.5">
-                  {demoProfiles.map((p) => (
-                    <button
-                      key={p.studentId}
-                      type="button"
-                      onClick={() => void quickLoginDemo(p.studentId)}
-                      disabled={submitting}
-                      className="w-full text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                          {p.firstName} {p.lastName}
-                        </span>
-                        <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          ID: {p.studentId}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                        {p.description}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
+        <form onSubmit={handleLoginSubmit} className="mt-6 space-y-4">
+          <label htmlFor="student-id-input" className="block space-y-1.5">
+            <span className="block text-[13px] font-medium text-ink">{t('University Student ID')}</span>
+            <Input
+              id="student-id-input"
+              type="text"
+              value={studentIdInput}
+              onChange={(e) => setStudentIdInput(e.target.value)}
+              placeholder="002026001"
+              required
+              autoComplete="username"
+              className="h-10 font-mono"
+            />
+            <span className="block text-xs text-faint">{t('Leading zeros are preserved.')}</span>
+          </label>
+          <label htmlFor="student-password-input" className="block space-y-1.5">
+            <span className="block text-[13px] font-medium text-ink">{t('Password')}</span>
+            <Input
+              id="student-password-input"
+              type="password"
+              value={passwordInput}
+              onChange={(e) => setPasswordInput(e.target.value)}
+              required
+              autoComplete="current-password"
+              className="h-10"
+            />
+          </label>
+
+          {loginError && (
+            <div role="alert" className="flex items-center gap-2 rounded-control border border-danger/20 bg-danger-soft px-3 py-2.5 text-sm text-danger">
+              <AlertCircle className="size-4 shrink-0" aria-hidden />
+              <span>{loginError}</span>
             </div>
-          </div>
-        </main>
-      </div>
+          )}
+
+          <Button type="submit" variant="primary" size="lg" className="w-full" disabled={submitting}>
+            <KeyRound aria-hidden />
+            {submitting ? t('Verifying credentials...') : t('Sign In to Student Portal')}
+          </Button>
+        </form>
+
+        <div className="mt-6 flex items-center justify-between gap-3 border-t border-line pt-5 text-sm text-muted">
+          <span>{t('Joining a classroom quiz?')}</span>
+          <Link to="/join" className="inline-flex items-center gap-1.5 font-medium text-accent-text hover:underline">
+            <QrCode className="size-4" aria-hidden />
+            {t('Join with Session Code')}
+          </Link>
+        </div>
+      </AuthLayout>
     );
   }
 
@@ -403,181 +365,204 @@ export const StudentPortalPage: React.FC = () => {
       Cumulative: o.cumulativePercent !== null ? roundDisplay(o.cumulativePercent) : null,
     })) ?? [];
 
+  const gapCount = workspace?.learningGaps.filter((g) => g.type === 'below_threshold').length ?? 0;
+  const selectedCourse = courses.find((c) => c.courseId === selectedCourseId) ?? null;
+  const tabLabel: Record<StudentTab, string> = {
+    overview: t('Overview'),
+    results: t('My Results'),
+    outcomes: t('My Learning Outcomes'),
+    gaps: t('My Learning Gaps'),
+    schedule: t('Course Schedule'),
+    live_quiz: t('Join Live Quiz'),
+  };
+  const tabIcon: Record<StudentTab, React.ReactNode> = {
+    overview: <LayoutDashboard />,
+    results: <CheckCircle2 />,
+    outcomes: <Target />,
+    gaps: <TrendingUp />,
+    schedule: <Calendar />,
+    live_quiz: <QrCode />,
+  };
+
+  const nav: NavGroup[] = [
+    {
+      label: t('Courses'),
+      items: [
+        {
+          id: 'all-courses',
+          label: t('My Courses'),
+          icon: <BookOpen />,
+          active: !selectedCourseId,
+          onSelect: () => setSelectedCourseId(null),
+        },
+      ],
+    },
+    ...(selectedCourseId
+      ? [
+          {
+            label: selectedCourse?.courseCode ?? workspace?.course.courseCode ?? t('Course'),
+            items: (Object.keys(tabLabel) as StudentTab[]).map((id) => ({
+              id,
+              label: tabLabel[id],
+              icon: tabIcon[id],
+              active: activeTab === id,
+              onSelect: () => setActiveTab(id),
+              badge:
+                id === 'gaps' && gapCount > 0 ? (
+                  <Badge tone="partial" size="sm">
+                    {gapCount}
+                  </Badge>
+                ) : undefined,
+            })),
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      <TopNav />
-
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-        {/* Student Identity Banner */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="font-display text-xl font-bold text-[#1E1B4B] dark:text-white">
-                {studentIdentity?.firstName} {studentIdentity?.lastName}
-              </h1>
-              <span className="font-mono text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
-                Student ID: {studentIdentity?.studentId}
+    <AppShell
+      portalLabel={t('Student')}
+      nav={nav}
+      sidebarFooter={
+        <SidebarUser
+          name={`${studentIdentity?.firstName ?? ''} ${studentIdentity?.lastName ?? ''}`.trim() || t('Student')}
+          subtitle={`${t('ID')} ${studentIdentity?.studentId ?? ''}`}
+          onSignOut={signOutStudent}
+        />
+      }
+      topbarLeft={
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          {workspace && selectedCourseId ? (
+            <>
+              <span className="hidden truncate font-semibold text-ink sm:inline">{workspace.course.courseCode}</span>
+              <span className="hidden text-faint sm:inline" aria-hidden>
+                /
               </span>
-              {studentIdentity?.isSyntheticDemo && (
-                <span className="text-xs px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  Synthetic Demo Profile
-                </span>
-              )}
-            </div>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Private student view • Showing only your own released assessment results and learning
-              outcomes.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {selectedCourseId && courses.length > 1 && (
-              <button
-                type="button"
-                onClick={() => setSelectedCourseId(null)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                All Courses
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={signOutStudent}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              Sign Out
-            </button>
-          </div>
+              <span className="truncate text-muted">{tabLabel[activeTab]}</span>
+            </>
+          ) : (
+            <span className="truncate font-semibold text-ink">{t('My Courses')}</span>
+          )}
+          {studentIdentity?.isSyntheticDemo && (
+            <span className="ml-1 hidden md:inline-flex">
+              <Badge tone="partial">{t('Synthetic Demo Profile')}</Badge>
+            </span>
+          )}
         </div>
-
-        {/* Course Selector Cards */}
+      }
+    >
+      <div className="space-y-8">
+        {/* Course list */}
         {!selectedCourseId && (
-          <section className="space-y-4">
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              My Enrolled Courses ({courses.length})
-            </h2>
-            {loading && courses.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">Loading courses...</div>
-            ) : courses.length === 0 ? (
-              <div className="p-8 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-500">
-                No active course enrolments found for Student ID {studentIdentity?.studentId}.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {courses.map((c) => (
-                  <button
-                    key={c.courseId}
-                    type="button"
-                    onClick={() => {
-                      setSelectedCourseId(c.courseId);
-                      setActiveTab('overview');
-                    }}
-                    className="text-left bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-indigo-400 p-5 transition-colors cursor-pointer space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="text-xs font-mono font-semibold text-indigo-700 dark:text-indigo-400">
-                          {c.courseCode} • {c.academicTerm}
-                        </span>
-                        <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                          {c.courseTitle}
-                        </h3>
-                        <p className="text-xs text-slate-500">{c.professorName}</p>
+          <>
+            <PageHeader
+              eyebrow={t('Private student view')}
+              title={t('Welcome back, {name}', { name: studentIdentity?.firstName ?? '' })}
+              description={t('Only your own released assessment results and learning outcomes are shown here.')}
+            />
+            <section className="space-y-4">
+              <h2 className="m-0 text-base font-semibold text-ink">{t('My Enrolled Courses ({n})', { n: courses.length })}</h2>
+              {loading && courses.length === 0 ? (
+                <div className="grid gap-4 md:grid-cols-2">
+                  {[0, 1].map((i) => (
+                    <div key={i} className="h-48 animate-pulse rounded-card border border-line bg-surface" />
+                  ))}
+                </div>
+              ) : courses.length === 0 ? (
+                <EmptyState
+                  icon={<BookOpen />}
+                  title={t('No active course enrolments found.')}
+                  description={t('Student ID {id}', { id: studentIdentity?.studentId ?? '' })}
+                />
+              ) : (
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {courses.map((c) => (
+                    <button
+                      key={c.courseId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedCourseId(c.courseId);
+                        setActiveTab('overview');
+                      }}
+                      className="group flex flex-col rounded-card border border-line bg-surface p-5 text-left shadow-raise transition-[border-color,box-shadow] duration-150 hover:border-line-strong hover:shadow-float"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <span className="rounded-[7px] bg-brand-ink px-2 py-1 text-xs font-bold tracking-wide text-white">{c.courseCode}</span>
+                        <ArrowUpRight className="size-4 text-faint transition-transform duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" aria-hidden />
                       </div>
-                      <ArrowUpRight className="w-4 h-4 text-slate-400 shrink-0" />
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                      <div>
-                        <p className="text-slate-500">CLOs Met</p>
-                        <p className="font-mono font-bold text-teal-700 dark:text-teal-400">
-                          {c.closMetLatestCount} / {c.totalClosCount}
-                        </p>
+                      <h3 className="mt-3 mb-0 text-base leading-snug font-semibold text-ink">{c.courseTitle}</h3>
+                      <p className="mt-1 mb-0 text-[13px] text-faint">
+                        {c.professorName} · {c.academicTerm}
+                      </p>
+                      <div className="mt-4 space-y-1.5">
+                        <div className="flex justify-between text-xs">
+                          <span className="font-medium text-muted">{t('Outcomes met')}</span>
+                          <span className="text-faint tabular-nums">
+                            {c.closMetLatestCount}/{c.totalClosCount}
+                          </span>
+                        </div>
+                        <ProgressBar value={c.closMetLatestCount} max={Math.max(1, c.totalClosCount)} tone="attained" label={t('Outcomes met')} />
                       </div>
-                      <div>
-                        <p className="text-slate-500">Needs Attention</p>
-                        <p className="font-mono font-bold text-amber-700 dark:text-amber-400">
-                          {c.closBelowThresholdCount}
-                        </p>
+                      <div className="mt-4 flex flex-wrap gap-1.5 border-t border-line pt-4">
+                        <Badge tone="neutral">{t('Week {n} of {total}', { n: c.currentWeek, total: c.totalWeeks })}</Badge>
+                        {c.closBelowThresholdCount > 0 && <Badge tone="partial">{t('{n} to revisit', { n: c.closBelowThresholdCount })}</Badge>}
+                        {c.closImprovedCount > 0 && <Badge tone="attained">{t('{n} improved', { n: c.closImprovedCount })}</Badge>}
                       </div>
-                      <div>
-                        <p className="text-slate-500">Improvements</p>
-                        <p className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                          {c.closImprovedCount}
-                        </p>
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
         )}
 
-        {/* Active Student Course Workspace */}
-        {workspace && (
-          <div className="space-y-6">
-            {/* Course Header + Workspace Tabs */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-              <div className="p-5 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
-                    {workspace.course.institutionName} • {workspace.course.academicTerm}
-                  </p>
-                  <h2 className="font-display text-xl sm:text-2xl font-bold text-[#1E1B4B] dark:text-white">
-                    {workspace.course.courseCode} — {workspace.course.courseTitle}
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {workspace.course.ownerName} • Week {workspace.course.currentWeek} of{' '}
-                    {workspace.course.totalWeeks}
-                    {workspace.student.groupName ? ` • Project Group: ${workspace.student.groupName}` : ''}
-                  </p>
-                </div>
-                {workspace.course.individualThresholdPercent !== null && (
-                  <div className="text-xs bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg px-3 py-2">
-                    <span className="text-slate-500">Outcome Threshold: </span>
-                    <strong className="font-mono text-slate-900 dark:text-white">
-                      {workspace.course.individualThresholdPercent}%
-                    </strong>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex overflow-x-auto border-b border-slate-200 dark:border-slate-800 px-3">
-                {(
-                  [
-                    { id: 'overview', label: 'Overview', icon: BookOpen },
-                    { id: 'results', label: 'My Results', icon: CheckCircle2 },
-                    { id: 'outcomes', label: 'My Learning Outcomes', icon: Target },
-                    {
-                      id: 'gaps',
-                      label: `My Learning Gaps (${workspace.learningGaps.filter((g) => g.type === 'below_threshold').length})`,
-                      icon: TrendingUp,
-                    },
-                    { id: 'schedule', label: 'Course Schedule', icon: Calendar },
-                    { id: 'live_quiz', label: 'Join Live Quiz', icon: QrCode },
-                  ] as const
-                ).map((t) => {
-                  const Icon = t.icon;
-                  const active = activeTab === t.id;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setActiveTab(t.id)}
-                      className={`inline-flex items-center gap-1.5 px-3.5 py-3 text-xs sm:text-sm font-medium border-b-2 whitespace-nowrap cursor-pointer transition-colors ${
-                        active
-                          ? 'border-indigo-700 text-indigo-700 dark:text-indigo-400 dark:border-indigo-400'
-                          : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4" />
-                      {t.label}
-                    </button>
-                  );
-                })}
-              </div>
+        {selectedCourseId && !workspace && loading && (
+          <div className="space-y-4" aria-busy="true">
+            <div className="h-20 w-2/3 animate-pulse rounded-card bg-subtle" />
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-28 animate-pulse rounded-card border border-line bg-surface" />
+              ))}
             </div>
+          </div>
+        )}
+
+        {/* Active course workspace */}
+        {workspace && selectedCourseId && (
+          <div className="space-y-6">
+            <PageHeader
+              eyebrow={`${workspace.course.institutionName} · ${workspace.course.academicTerm}`}
+              title={
+                <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-faint">{workspace.course.courseCode}</span>
+                  <span>{workspace.course.courseTitle}</span>
+                </span>
+              }
+              meta={
+                <>
+                  <Badge tone="neutral">{workspace.course.ownerName}</Badge>
+                  <Badge tone="accent">{t('Week {n} of {total}', { n: workspace.course.currentWeek, total: workspace.course.totalWeeks })}</Badge>
+                  {workspace.student.groupName && <Badge tone="neutral">{t('Project group: {g}', { g: workspace.student.groupName })}</Badge>}
+                  {workspace.course.individualThresholdPercent !== null && (
+                    <Badge tone="descriptive">{t('Outcome threshold {n}%', { n: workspace.course.individualThresholdPercent })}</Badge>
+                  )}
+                </>
+              }
+            />
+
+            <div className="lg:hidden">
+              <Tabs
+                label={t('Course sections')}
+                value={activeTab}
+                onChange={setActiveTab}
+                items={(Object.keys(tabLabel) as StudentTab[]).map((id) => ({
+                  value: id,
+                  label: tabLabel[id],
+                  count: id === 'gaps' && gapCount > 0 ? gapCount : undefined,
+                }))}
+              />
+            </div>
+
 
             {/* TAB 1: OVERVIEW */}
             {activeTab === 'overview' && (
@@ -658,10 +643,12 @@ export const StudentPortalPage: React.FC = () => {
                   <div className="h-64 w-full">
                     <ResponsiveContainer width="100%" height="100%">
                       <BarChart data={chartData} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                        <XAxis dataKey="name" tick={{ fontSize: 12 }} />
-                        <YAxis domain={[0, 100]} tick={{ fontSize: 12 }} unit="%" />
+                        <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} />
+                        <XAxis dataKey="name" tick={{ fontSize: 12, fill: chart.axis }} stroke={chart.grid} />
+                        <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: chart.axis }} stroke={chart.grid} unit="%" />
                         <Tooltip
+                          contentStyle={tooltipStyle(chart)}
+                          cursor={{ fill: chart.grid, opacity: 0.4 }}
                           formatter={(val) =>
                             val !== null && val !== undefined ? `${val}%` : 'No evidence'
                           }
@@ -669,18 +656,18 @@ export const StudentPortalPage: React.FC = () => {
                         {workspace.course.individualThresholdPercent !== null && (
                           <ReferenceLine
                             y={workspace.course.individualThresholdPercent}
-                            stroke="#0D9488"
+                            stroke={chart.attained}
                             strokeDasharray="4 4"
                             label={{
                               value: `Threshold ${workspace.course.individualThresholdPercent}%`,
                               position: 'right',
                               fontSize: 11,
-                              fill: '#0D9488',
+                              fill: chart.attained,
                             }}
                           />
                         )}
-                        <Bar dataKey="Latest" fill="#3730A3" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="Cumulative" fill="#14B8A6" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Latest" fill={chart.series[0]} radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Cumulative" fill={chart.series[1]} radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   </div>
@@ -718,7 +705,7 @@ export const StudentPortalPage: React.FC = () => {
                             </span>
                           ) : res.percent !== null ? (
                             <div>
-                              <span className="font-mono text-xl font-bold text-[#1E1B4B] dark:text-white tabular-nums">
+                              <span className="font-mono text-xl font-bold text-indigo-900 dark:text-white tabular-nums">
                                 {roundDisplay(res.earnedMarks, 1)} / {res.maxMarks}
                               </span>
                               <span className="ml-2 font-mono text-sm font-semibold text-teal-700 dark:text-teal-400">
@@ -883,169 +870,127 @@ export const StudentPortalPage: React.FC = () => {
               </div>
             )}
 
-            {/* TAB 4: MY LEARNING GAPS */}
+            {/* TAB 4: MY LEARNING GAPS — student learning gap dashboard */}
             {activeTab === 'gaps' && (
-              <div className="space-y-4">
-                <div className="rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 text-xs text-slate-600 dark:text-slate-400 flex items-start gap-2.5">
-                  <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                  <p>
-                    This section highlights topics where your released marks are below the course
-                    threshold so you can decide independently what to revisit. Outcomes without
-                    released evidence are listed separately—missing evidence is not poor performance.
-                  </p>
-                </div>
-
-                {workspace.learningGaps.length === 0 ? (
-                  <div className="bg-teal-50 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 rounded-xl p-6 text-sm text-teal-900 dark:text-teal-200">
-                    All currently assessed learning outcomes meet the configured threshold.
-                  </div>
-                ) : (
-                  workspace.learningGaps.map((g) => (
-                    <div
-                      key={g.cloId}
-                      className={`rounded-xl border p-5 space-y-2.5 ${
-                        g.type === 'below_threshold'
-                          ? 'bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-800'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800">
-                            {g.cloCode}
-                          </span>
-                          <h3 className="font-semibold text-sm text-slate-900 dark:text-white">
-                            {g.shortDescription}
-                          </h3>
-                        </div>
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded ${
-                            g.type === 'below_threshold'
-                              ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
-                              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                          }`}
-                        >
-                          {g.type === 'below_threshold'
-                            ? `Latest: ${roundDisplay(g.latestPercent)}%`
-                            : 'Insufficient released evidence'}
-                        </span>
-                      </div>
-
-                      <p className="text-xs text-slate-600 dark:text-slate-300">
-                        {g.constructiveMessage}
-                      </p>
-
-                      {g.chapters.length > 0 && (
-                        <div className="pt-1 flex flex-wrap gap-2">
-                          {g.chapters.map((ch) => (
-                            <span
-                              key={ch.id}
-                              className="text-xs px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                            >
-                              Revisit {ch.chapterNumber}: {ch.title} ({ch.weeks})
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  ))
-                )}
-              </div>
+              <StudentGapsDashboard
+                gaps={workspace.learningGaps}
+                outcomes={workspace.myOutcomes}
+                threshold={workspace.course.individualThresholdPercent}
+                currentWeek={workspace.course.currentWeek}
+              />
             )}
 
             {/* TAB 5: COURSE SCHEDULE */}
             {activeTab === 'schedule' && (
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 divide-y divide-slate-100 dark:divide-slate-800">
-                {workspace.course.chapters.map((ch) => (
-                  <div
-                    key={ch.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-400">
-                          Weeks {ch.startWeek}–{ch.endWeek}
-                        </span>
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          {ch.chapterNumber}
-                        </span>
-                      </div>
-                      <p className="text-sm text-slate-700 dark:text-slate-300 mt-0.5">{ch.title}</p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Outcomes: {ch.cloIds.join(', ')}
-                      </p>
-                    </div>
-                    <span
-                      className={`text-xs font-medium px-2.5 py-1 rounded self-start sm:self-center ${
-                        ch.status === 'completed'
-                          ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300'
-                          : ch.status === 'in_progress'
-                            ? 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
-                      }`}
-                    >
-                      {ch.status === 'completed'
-                        ? 'Covered'
-                        : ch.status === 'in_progress'
-                          ? 'In Progress'
-                          : 'Scheduled'}
+              <div className="grid gap-6 xl:grid-cols-3">
+                <SectionCard className="xl:col-span-2" title={t('Semester plan')} description={t('Chapters by week and their linked outcomes.')} padded={false}>
+                  <ol className="m-0 list-none p-0">
+                    {workspace.course.chapters.map((ch, i) => {
+                      const isNow = workspace.course.currentWeek >= ch.startWeek && workspace.course.currentWeek <= ch.endWeek;
+                      return (
+                        <li key={ch.id} className="relative flex gap-4 px-5 py-4">
+                          <div className="relative flex w-5 shrink-0 justify-center">
+                            {i < workspace.course.chapters.length - 1 && <span aria-hidden className="absolute top-5 -bottom-4 w-px bg-line" />}
+                            <span
+                              aria-hidden
+                              className={cn(
+                                'relative mt-1 size-3 rounded-full border-2',
+                                ch.status === 'completed'
+                                  ? 'border-attained bg-attained'
+                                  : isNow || ch.status === 'in_progress'
+                                    ? 'border-accent bg-surface ring-4 ring-accent/15'
+                                    : 'border-line-strong bg-surface',
+                              )}
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-faint tabular-nums">{t('Weeks {a}–{b}', { a: ch.startWeek, b: ch.endWeek })}</span>
+                              <Badge size="sm" tone={ch.status === 'completed' ? 'attained' : ch.status === 'in_progress' ? 'accent' : 'neutral'}>
+                                {ch.status === 'completed' ? t('Covered') : ch.status === 'in_progress' ? t('In Progress') : t('Scheduled')}
+                              </Badge>
+                              {isNow && <Badge size="sm" tone="formative">{t('This week')}</Badge>}
+                            </div>
+                            <p className="m-0 mt-1 text-sm font-medium text-ink">
+                              {ch.chapterNumber} · {ch.title}
+                            </p>
+                            {ch.cloIds.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1">
+                                {ch.cloIds.map((id) => (
+                                  <Badge key={id} size="sm" tone="descriptive">
+                                    {workspace.myOutcomes.find((o) => o.cloId === id)?.cloCode ?? id}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                </SectionCard>
+
+                <SectionCard
+                  title={
+                    <span className="flex items-center gap-2">
+                      <Clock className="size-4 text-faint" aria-hidden />
+                      {t('Upcoming Scheduled Assessments')}
                     </span>
-                  </div>
-                ))}
-                {workspace.upcomingSchedule.length > 0 && (
-                  <div className="p-4 bg-slate-50 dark:bg-slate-800/40 space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5" />
-                      Upcoming Scheduled Assessments
-                    </p>
-                    {workspace.upcomingSchedule.map((u) => (
-                      <div key={u.assessmentId} className="text-xs flex justify-between">
-                        <span className="font-medium text-slate-800 dark:text-slate-200">
-                          {u.name}
-                        </span>
-                        <span className="font-mono text-slate-500">
-                          Week {u.academicWeek}
-                          {u.plannedDate ? ` • ${u.plannedDate}` : ''}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                  }
+                  padded={workspace.upcomingSchedule.length === 0}
+                >
+                  {workspace.upcomingSchedule.length === 0 ? (
+                    <p className="m-0 text-sm text-muted">{t('No upcoming assessments are scheduled.')}</p>
+                  ) : (
+                    <ul className="m-0 list-none divide-y divide-line p-0">
+                      {workspace.upcomingSchedule.map((u) => (
+                        <li key={u.assessmentId} className="flex items-center justify-between gap-3 px-5 py-3.5">
+                          <span className="min-w-0">
+                            <span className="block truncate text-sm font-medium text-ink">{u.name}</span>
+                            {u.plannedDate && <span className="block text-xs text-faint">{u.plannedDate}</span>}
+                          </span>
+                          <Badge tone="partial" className="shrink-0 tabular-nums">
+                            {t('Week {n}', { n: u.academicWeek })}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </SectionCard>
               </div>
             )}
 
             {/* TAB 6: JOIN LIVE QUIZ */}
             {activeTab === 'live_quiz' && (
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-6 max-w-lg space-y-4">
-                <h3 className="font-display font-bold text-lg text-slate-900 dark:text-white">
-                  Join an Impromptu Live Diagnostic Quiz
-                </h3>
-                <p className="text-xs text-slate-600 dark:text-slate-400">
-                  Enter the session code displayed by your professor (or scan their classroom QR
-                  code). Live quizzes are formative and never automatically change formal course
-                  grades.
+              <SectionCard className="max-w-xl" title={t('Join a Live Diagnostic Quiz')}>
+                <p className="m-0 text-sm leading-6 text-muted">
+                  {t('Enter the session code displayed by your professor, or scan the classroom QR code. Live quizzes are formative and never change formal course grades.')}
                 </p>
-                <div className="flex gap-2">
-                  <input
+                <form
+                  className="mt-5 flex flex-col gap-2 sm:flex-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    navigate(joinCodeInput.trim() ? `/join/${joinCodeInput.trim()}` : '/join');
+                  }}
+                >
+                  <Input
                     type="text"
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    placeholder="e.g., DEMO26"
-                    className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm uppercase"
+                    placeholder="DEMO26"
+                    aria-label={t('Session code')}
+                    className="h-11 flex-1 font-mono text-base tracking-[0.2em] uppercase"
                   />
-                  <Link
-                    to={joinCodeInput.trim() ? `/join/${joinCodeInput.trim()}` : '/join'}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 text-white text-sm font-semibold"
-                  >
-                    <QrCode className="w-4 h-4" />
-                    Join Session
-                  </Link>
-                </div>
-              </div>
+                  <Button type="submit" variant="primary" size="lg" className="h-11">
+                    <QrCode aria-hidden />
+                    {t('Join Session')}
+                  </Button>
+                </form>
+              </SectionCard>
             )}
           </div>
         )}
-      </main>
-    </div>
+      </div>
+    </AppShell>
   );
 };

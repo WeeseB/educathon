@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   Check,
   CheckCircle2,
   ClipboardList,
@@ -8,11 +9,24 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Keyboard,
+  ListChecks,
   Plus,
   Save,
+  Search,
   Sparkles,
+  Table2,
+  Undo2,
   Upload,
+  X,
 } from 'lucide-react';
+import { Callout, DataFrame, EmptyState, SectionCard, SelectField, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Input } from '../../design/ui/Input';
+import { Tabs } from '../../design/ui/Tabs';
+import { useT } from '../../i18n/t';
+import { PublishControl } from './PublishControl';
 import { computeStudentAssessmentTotal, roundDisplay } from '../../lib/outcomeEngine';
 import type {
   AlignmentAlert,
@@ -69,6 +83,7 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
   getAuthHeaders,
   onRefresh,
 }) => {
+  const t = useT();
   const [selectedAssId, setSelectedAssId] = useState<string>(assessments[0]?.id ?? '');
   const [subView, setSubView] = useState<SubView>('gradebook');
   const [busy, setBusy] = useState(false);
@@ -83,6 +98,8 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
   // Gradebook local editable draft cells: `${studentUserId}::${itemId}` -> string input ("8.5", "0", "ABS", "EX", "")
   const [cellValues, setCellValues] = useState<Record<string, string>>({});
   const [dirtyGradebook, setDirtyGradebook] = useState(false);
+  // Last saved/loaded values, used to mark unsaved cells and to discard edits.
+  const [savedCellValues, setSavedCellValues] = useState<Record<string, string>>({});
   const [gbSearch, setGbSearch] = useState('');
 
   // Excel grade import preview
@@ -120,6 +137,7 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
       }
     }
     setCellValues(next);
+    setSavedCellValues(next);
     setDirtyGradebook(false);
     if (selectedAssessment.type === 'project' && selectedAssessment.rubricId) {
       setSubView('rubric');
@@ -539,300 +557,352 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
     }
   };
 
-  return (
-    <div className="space-y-5">
-      {/* Assessment Selector Bar */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {assessments.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => setSelectedAssId(a.id)}
-                className={`px-3.5 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors border ${
-                  selectedAssessment?.id === a.id
-                    ? 'bg-[#1E1B4B] text-white border-[#1E1B4B] dark:bg-indigo-600'
-                    : 'bg-slate-50 dark:bg-slate-800/60 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                }`}
-              >
-                <span>{a.name.split('(')[0].trim()}</span>
-                <span className="ml-2 font-mono text-[10px] opacity-80">
-                  W{a.academicWeek} • {a.releaseStatus === 'published' ? 'Published' : 'Draft'}
-                </span>
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowNewForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            New Paper Assessment
-          </button>
-        </div>
+  const cloCodeById = new Map(course.clos.map((c) => [c.id, c.code]));
+  const typeLabel = (type: CourseAssessment['type']) =>
+    ({
+      test: t('Test'),
+      midterm: t('Midterm'),
+      final_exam: t('Final Exam'),
+      project: t('Project'),
+      assignment: t('Assignment'),
+      case_study: t('Case Study'),
+      lab: t('Lab'),
+    })[type as string] ?? String(type);
 
+  return (
+    <div className="space-y-6">
+      {/* Assessment selector */}
+      <SectionCard
+        title={t('Course assessments')}
+        description={t('Select an assessment to align, grade or evaluate.')}
+        actions={
+          <Button variant={showNewForm ? 'secondary' : 'outline'} size="sm" onClick={() => setShowNewForm((v) => !v)} aria-expanded={showNewForm}>
+            <Plus aria-hidden />
+            {t('New Paper Assessment')}
+          </Button>
+        }
+        padded={false}
+      >
         {showNewForm && (
-          <form
-            onSubmit={handleCreateAssessment}
-            className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 text-xs"
-          >
-            <input
-              required
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="e.g., Midterm Examination or Case Study 1"
-              className="sm:col-span-6 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            />
-            <select
-              value={newType}
-              onChange={(e) => setNewType(e.target.value as CourseAssessment['type'])}
-              className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-            >
-              <option value="test">Test</option>
-              <option value="midterm">Midterm</option>
-              <option value="final_exam">Final Exam</option>
-              <option value="project">Project</option>
-              <option value="assignment">Assignment</option>
-              <option value="case_study">Case Study</option>
-              <option value="lab">Lab</option>
-            </select>
-            <input
-              type="number"
-              min={1}
-              max={course.totalWeeks}
-              value={newWeek}
-              onChange={(e) => setNewWeek(Number(e.target.value) || 1)}
-              className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-              placeholder="Week"
-            />
-            <button
-              type="submit"
-              disabled={busy}
-              className="sm:col-span-2 px-3 py-2 rounded-lg bg-teal-600 text-white font-semibold cursor-pointer"
-            >
-              Create
-            </button>
+          <form onSubmit={handleCreateAssessment} className="grid gap-3 border-b border-line bg-subtle/50 px-5 py-4 sm:grid-cols-12 sm:items-end">
+            <label className="space-y-1.5 sm:col-span-6">
+              <span className="block text-xs font-medium text-muted">{t('Assessment name')}</span>
+              <Input required value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t('e.g., Midterm Examination or Case Study 1')} />
+            </label>
+            <label className="space-y-1.5 sm:col-span-2">
+              <span className="block text-xs font-medium text-muted">{t('Type')}</span>
+              <SelectField value={newType} onChange={(e) => setNewType(e.target.value as CourseAssessment['type'])} className="w-full">
+                {(['test', 'midterm', 'final_exam', 'project', 'assignment', 'case_study', 'lab'] as const).map((ty) => (
+                  <option key={ty} value={ty}>
+                    {typeLabel(ty)}
+                  </option>
+                ))}
+              </SelectField>
+            </label>
+            <label className="space-y-1.5 sm:col-span-2">
+              <span className="block text-xs font-medium text-muted">{t('Week')}</span>
+              <Input type="number" min={1} max={course.totalWeeks} value={newWeek} onChange={(e) => setNewWeek(Number(e.target.value) || 1)} />
+            </label>
+            <Button type="submit" variant="primary" disabled={busy} className="sm:col-span-2">
+              {t('Create')}
+            </Button>
           </form>
         )}
-      </div>
+        {assessments.length === 0 ? (
+          <div className="p-5">
+            <EmptyState icon={<ClipboardList />} title={t('No assessments yet')} description={t('Create a paper assessment to start aligning exercises and entering marks.')} />
+          </div>
+        ) : (
+          <div className="scroll-thin flex gap-3 overflow-x-auto p-4" role="listbox" aria-label={t('Course assessments')}>
+            {assessments.map((a) => {
+              const selected = selectedAssessment?.id === a.id;
+              const graded = grades.filter((g) => g.assessmentId === a.id).length;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => setSelectedAssId(a.id)}
+                  className={cn(
+                    'flex w-56 shrink-0 flex-col gap-2 rounded-control border p-3.5 text-left transition-[border-color,box-shadow,background-color] duration-150',
+                    selected ? 'border-accent bg-accent-soft shadow-raise ring-1 ring-accent/30' : 'border-line bg-surface hover:border-line-strong hover:bg-hover',
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold tracking-wide text-faint uppercase">
+                      {typeLabel(a.type)} · {t('W{n}', { n: a.academicWeek })}
+                    </span>
+                    <Badge size="sm" tone={a.releaseStatus === 'published' ? 'attained' : 'partial'}>
+                      {a.releaseStatus === 'published' ? t('Published') : t('Draft')}
+                    </Badge>
+                  </div>
+                  <span className="line-clamp-2 text-sm leading-5 font-semibold text-ink">{a.name.split('(')[0].trim()}</span>
+                  <span className="text-xs text-muted tabular-nums">
+                    {a.items.length > 0
+                      ? t('{n} exercises · {k} graded', { n: a.items.length, k: graded })
+                      : t('Rubric-based · {k} graded', { k: graded })}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </SectionCard>
 
       {feedback && (
         <div
-          className={`rounded-lg p-3 text-xs border ${
-            feedback.tone === 'ok'
-              ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-200 dark:border-teal-800 text-teal-800 dark:text-teal-200'
-              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
-          }`}
+          role={feedback.tone === 'err' ? 'alert' : 'status'}
+          className={cn(
+            'flex items-start gap-2.5 rounded-card border px-4 py-3 text-sm',
+            feedback.tone === 'ok' ? 'border-attained/20 bg-attained-soft text-attained' : 'border-danger/20 bg-danger-soft text-danger',
+          )}
         >
-          {feedback.text}
+          {feedback.tone === 'ok' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden /> : <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />}
+          <span className="flex-1">{feedback.text}</span>
+          <button type="button" onClick={() => setFeedback(null)} aria-label={t('Dismiss')} className="rounded-[6px] p-0.5 opacity-70 hover:opacity-100">
+            <X className="size-4" aria-hidden />
+          </button>
         </div>
       )}
 
       {selectedAssessment && (
-        <div className="space-y-4">
-          {/* Sub-header & Sub-view switcher */}
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display font-bold text-base text-slate-900 dark:text-white">
-                {selectedAssessment.name}
-              </h3>
-              <p className="text-xs text-slate-500">
-                Week {selectedAssessment.academicWeek} • Max Marks:{' '}
-                {selectedAssessment.maxMarks ?? 'Pending professor entry'} • Weight:{' '}
-                {selectedAssessment.courseWeightPercent !== null
-                  ? `${selectedAssessment.courseWeightPercent}%`
-                  : 'Combined / Unstated in syllabus'}
-                {selectedAssessment.demoLabel ? ` • ${selectedAssessment.demoLabel}` : ''}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-50 dark:bg-slate-800/60">
-                {(
-                  [
-                    { id: 'alignment', label: 'AI Alignment & Matrix' },
-                    { id: 'gradebook', label: 'Exercise Gradebook' },
-                    { id: 'rubric', label: 'Project Rubric' },
-                  ] as const
-                ).map((sv) => (
-                  <button
-                    key={sv.id}
-                    type="button"
-                    onClick={() => setSubView(sv.id)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
-                      subView === sv.id
-                        ? 'bg-white dark:bg-slate-900 text-[#1E1B4B] dark:text-white shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {sv.label}
-                  </button>
-                ))}
+        <div className="space-y-5">
+          {/* Assessment header & sub-view switcher */}
+          <div className="space-y-4">
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0">
+                <h2 className="m-0 text-xl font-semibold tracking-tight text-ink">{selectedAssessment.name}</h2>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Badge tone="neutral">{t('Week {n}', { n: selectedAssessment.academicWeek })}</Badge>
+                  <Badge tone="neutral">
+                    {t('Max marks')}: {selectedAssessment.maxMarks ?? t('Pending professor entry')}
+                  </Badge>
+                  <Badge tone="neutral">
+                    {t('Weight')}:{' '}
+                    {selectedAssessment.courseWeightPercent !== null ? `${selectedAssessment.courseWeightPercent}%` : t('Combined / Unstated in syllabus')}
+                  </Badge>
+                  {selectedAssessment.demoLabel && <Badge tone="partial">{selectedAssessment.demoLabel}</Badge>}
+                </div>
               </div>
-
-              <button
-                type="button"
-                onClick={() => void handleToggleRelease()}
-                disabled={busy}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold cursor-pointer ${
-                  selectedAssessment.releaseStatus === 'published'
-                    ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-300 border border-teal-300 dark:border-teal-800'
-                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-200 border border-amber-300 dark:border-amber-800'
-                }`}
-              >
-                {selectedAssessment.releaseStatus === 'published' ? (
-                  <>
-                    <Eye className="w-3.5 h-3.5" /> Published to Students
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-3.5 h-3.5" /> Private Draft — Click to Publish
-                  </>
-                )}
-              </button>
+              <PublishControl
+                published={selectedAssessment.releaseStatus === 'published'}
+                busy={busy}
+                assessmentName={selectedAssessment.name}
+                onToggle={() => void handleToggleRelease()}
+              />
             </div>
+            <Tabs
+              label={t('Assessment workspace')}
+              value={subView}
+              onChange={setSubView}
+              items={[
+                { value: 'alignment', label: t('AI Alignment & Matrix'), icon: <Sparkles /> },
+                { value: 'gradebook', label: t('Exercise Gradebook'), icon: <Table2 /> },
+                { value: 'rubric', label: t('Project Rubric'), icon: <ListChecks /> },
+              ]}
+            />
           </div>
+
 
           {/* SUBVIEW 1: AI EXAMINATION ALIGNMENT ASSISTANT & EXERCISE × CLO MATRIX */}
           {subView === 'alignment' && (
             <div className="space-y-5">
               {/* Upload Paper Exam for AI Alignment */}
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-sm font-bold text-[#1E1B4B] dark:text-white">
-                    <Sparkles className="w-4 h-4 text-indigo-600" />
-                    Examination Alignment Assistant (Professor-Authored Paper Exams)
+              <section
+                aria-labelledby="alignment-upload-title"
+                className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 gap-3.5">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
+                    <Sparkles className="size-5" aria-hidden />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <h3 id="alignment-upload-title" className="m-0 text-[15px] leading-6 font-semibold text-ink">
+                      {t('Examination Alignment Assistant (Professor-Authored Paper Exams)')}
+                    </h3>
+                    <p className="m-0 max-w-2xl text-[13px] leading-5 text-muted">
+                      {t(
+                        'Upload your authored PDF or DOCX exam. Gemini extracts exercises & suggests CLO mappings against your syllabus without inventing missing marks or modifying your questions. Documents remain private to you.'
+                      )}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-500">
-                    Upload your authored PDF or DOCX exam. Gemini extracts exercises & suggests CLO
-                    mappings against your syllabus without inventing missing marks or modifying your
-                    questions. Documents remain private to you.
-                  </p>
                 </div>
-                <label className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold shrink-0 cursor-pointer">
-                  <Upload className="w-3.5 h-3.5" />
-                  {busy ? 'Analyzing Exam...' : 'Upload Paper Exam (PDF/DOCX)'}
+                <label
+                  className={cn(
+                    'inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control bg-accent px-3.5 text-sm font-medium whitespace-nowrap text-accent-fg transition-colors duration-120 select-none hover:bg-accent-hover',
+                    'focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--ui-accent)_30%,transparent)]',
+                    busy && 'pointer-events-none opacity-45',
+                  )}
+                >
+                  <Upload className="size-4" aria-hidden />
+                  {busy ? t('Analyzing Exam...') : t('Upload Paper Exam (PDF/DOCX)')}
                   <input
                     type="file"
                     accept=".pdf,.docx,.txt"
                     disabled={busy}
-                    className="hidden"
+                    className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) void handleAnalyzeExamFile(f);
                     }}
                   />
                 </label>
-              </div>
+              </section>
 
               {/* Coverage Alerts */}
               {selectedAssessment.alignmentAlerts.length > 0 && (
-                <div className="space-y-2.5">
-                  <h4 className="font-display font-bold text-sm flex items-center gap-1.5">
-                    <AlertTriangle className="w-4 h-4 text-amber-600" />
-                    Assessment Coverage & Reassessment Alerts
-                  </h4>
+                <section aria-labelledby="alignment-alerts-title" className="space-y-3">
+                  <h3 id="alignment-alerts-title" className="m-0 flex items-center gap-2 text-[15px] leading-6 font-semibold text-ink">
+                    <AlertTriangle className="size-4 text-partial" aria-hidden />
+                    {t('Assessment Coverage & Reassessment Alerts')}
+                    <Badge size="sm" tone="partial" className="tabular-nums">
+                      {selectedAssessment.alignmentAlerts.length}
+                    </Badge>
+                  </h3>
                   {selectedAssessment.alignmentAlerts.map((al) => (
-                    <div
+                    <Callout
                       key={al.id}
-                      className="bg-white dark:bg-slate-900 rounded-xl border border-amber-300 dark:border-amber-800 p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3 text-xs"
+                      tone={al.status === 'dismissed' ? 'neutral' : al.status === 'accepted' ? 'attained' : 'partial'}
+                      icon={al.status === 'accepted' ? <CheckCircle2 /> : <AlertTriangle />}
+                      title={al.title}
+                      action={
+                        <div role="group" aria-label={t('Alert decision')} className="flex flex-wrap items-center gap-1.5">
+                          {(['accepted', 'deferred_later', 'dismissed'] as const).map((st) => (
+                            <Button
+                              key={st}
+                              size="sm"
+                              variant={al.status === st ? 'primary' : 'outline'}
+                              aria-pressed={al.status === st}
+                              onClick={() => void updateAlertStatus(al.id, st)}
+                            >
+                              {st === 'accepted' ? t('Accept') : st === 'deferred_later' ? t('Defer Later') : t('Dismiss')}
+                            </Button>
+                          ))}
+                        </div>
+                      }
                     >
-                      <div className="space-y-1">
-                        <p className="font-semibold text-slate-900 dark:text-white">{al.title}</p>
-                        <p className="text-slate-600 dark:text-slate-300">{al.reasoning}</p>
-                        <p className="text-teal-700 dark:text-teal-400 font-medium">
-                          Recommendation: {al.recommendation}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {(['accepted', 'deferred_later', 'dismissed'] as const).map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => void updateAlertStatus(al.id, st)}
-                            className={`px-2.5 py-1 rounded border text-[11px] font-medium cursor-pointer ${
-                              al.status === st
-                                ? 'bg-indigo-700 text-white border-indigo-700'
-                                : 'border-slate-300 dark:border-slate-700'
-                            }`}
-                          >
-                            {st === 'accepted'
-                              ? 'Accept'
-                              : st === 'deferred_later'
-                                ? 'Defer Later'
-                                : 'Dismiss'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                      <p className="m-0">{al.reasoning}</p>
+                      <p className="m-0 mt-1 font-medium text-ink">
+                        <span className="text-accent-text">{t('Recommendation:')}</span> {al.recommendation}
+                      </p>
+                    </Callout>
                   ))}
-                </div>
+                </section>
               )}
 
               {/* Interactive Exercise × CLO Mapping Matrix */}
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-                <div>
-                  <h4 className="font-display font-bold text-sm">
-                    Interactive Exercise × CLO Coverage Matrix
-                  </h4>
-                  <p className="text-xs text-slate-500">
-                    Click cells to approve AI suggestions or toggle professor-approved mappings.
-                    Allocated marks are validated to prevent double counting.
-                  </p>
-                </div>
+              <SectionCard
+                title={t('Interactive Exercise × CLO Coverage Matrix')}
+                description={t(
+                  'Click cells to approve AI suggestions or toggle professor-approved mappings. Allocated marks are validated to prevent double counting.'
+                )}
+                actions={
+                  <div className="flex flex-wrap items-center gap-1.5" aria-label={t('Matrix legend')}>
+                    <Badge size="sm" tone="attained">
+                      <Check aria-hidden />
+                      {t('Approved')}
+                    </Badge>
+                    <Badge size="sm" tone="partial">
+                      <Sparkles aria-hidden />
+                      {t('AI suggested')}
+                    </Badge>
+                    <Badge size="sm" tone="neutral">
+                      {t('Not mapped')}
+                    </Badge>
+                  </div>
+                }
+                padded={false}
+              >
                 {selectedAssessment.items.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No exercises configured yet (project assessments use the Project Rubric tab).
-                  </p>
+                  <div className="p-5">
+                    <EmptyState
+                      icon={<Table2 />}
+                      title={t('No exercises configured yet')}
+                      description={t('Project assessments use the Project Rubric tab.')}
+                    />
+                  </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-xs border border-slate-200 dark:border-slate-800">
-                      <thead className="bg-slate-50 dark:bg-slate-800/60">
+                  <DataFrame className="rounded-none border-0 rounded-b-card" label={t('Exercise × CLO coverage matrix')}>
+                    <table className="w-full border-separate border-spacing-0 text-[13px]">
+                      <thead>
                         <tr>
-                          <th className="p-2.5 text-left">Exercise / Subquestion</th>
-                          <th className="p-2.5 text-center font-mono">Max</th>
+                          <th
+                            scope="col"
+                            className="sticky left-0 z-10 min-w-44 border-b border-r border-line bg-subtle px-4 py-2.5 text-left text-xs font-semibold text-muted"
+                          >
+                            {t('Exercise / Subquestion')}
+                          </th>
+                          <th scope="col" className="border-b border-line bg-subtle px-3 py-2.5 text-center text-xs font-semibold text-muted">
+                            {t('Max')}
+                          </th>
                           {course.clos.map((c) => (
-                            <th key={c.id} className="p-2 text-center font-mono">
+                            <th
+                              key={c.id}
+                              scope="col"
+                              title={c.shortDescription}
+                              className="border-b border-l border-line bg-subtle px-2 py-2.5 text-center text-xs font-semibold whitespace-nowrap text-ink tabular-nums"
+                            >
                               {c.code}
                             </th>
                           ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      <tbody>
                         {selectedAssessment.items.map((item) => (
-                          <tr key={item.id}>
-                            <td className="p-2.5">
-                              <div className="font-semibold">{item.numberLabel}</div>
-                              <div className="text-slate-500">{item.title}</div>
-                            </td>
-                            <td className="p-2.5 text-center font-mono font-bold">
-                              {item.maxMarks !== null ? item.maxMarks : 'Missing'}
+                          <tr key={item.id} className="group">
+                            <th
+                              scope="row"
+                              className="sticky left-0 z-10 border-b border-r border-line bg-surface px-4 py-2.5 text-left align-top font-normal group-hover:bg-hover"
+                            >
+                              <div className="font-semibold text-ink">{item.numberLabel}</div>
+                              <div className="line-clamp-2 text-xs leading-5 text-muted">{item.title}</div>
+                            </th>
+                            <td className="border-b border-line px-3 py-2.5 text-center align-middle font-semibold text-ink tabular-nums group-hover:bg-hover/60">
+                              {item.maxMarks !== null ? (
+                                item.maxMarks
+                              ) : (
+                                <Badge size="sm" tone="gap">
+                                  {t('Missing')}
+                                </Badge>
+                              )}
                             </td>
                             {course.clos.map((clo) => {
                               const m = item.outcomeMappings.find((x) => x.cloId === clo.id);
                               const approved = m?.approvalStatus === 'professor_approved';
                               const suggested = m?.approvalStatus === 'ai_suggested';
+                              const stateLabel = approved ? t('approved') : suggested ? t('AI suggested') : t('not mapped');
                               return (
-                                <td key={clo.id} className="p-2 text-center">
+                                <td key={clo.id} className="border-b border-l border-line p-1.5 text-center group-hover:bg-hover/60">
                                   <button
                                     type="button"
                                     onClick={() => void approveOrToggleItemClo(item, clo.id)}
-                                    title={m?.rationale || `Toggle ${clo.code} mapping`}
-                                    className={`px-2 py-1 rounded text-[11px] font-mono font-semibold cursor-pointer ${
+                                    title={m?.rationale || t('Toggle {code} mapping', { code: clo.code })}
+                                    aria-label={t('{clo} mapping for {item}: {state}', {
+                                      clo: clo.code,
+                                      item: item.numberLabel,
+                                      state: stateLabel,
+                                    })}
+                                    aria-pressed={approved}
+                                    className={cn(
+                                      'inline-flex h-7 min-w-14 items-center justify-center gap-1 rounded-[8px] px-2 text-xs font-semibold tabular-nums transition-colors duration-120',
                                       approved
-                                        ? 'bg-teal-600 text-white'
+                                        ? 'bg-attained-soft text-attained ring-1 ring-attained/30 ring-inset'
                                         : suggested
-                                          ? 'bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200 border border-amber-400'
-                                          : 'border border-slate-200 dark:border-slate-700 text-slate-400 hover:border-indigo-400'
-                                    }`}
+                                          ? 'border border-dashed border-partial/60 bg-partial-soft text-partial'
+                                          : 'border border-line text-faint hover:border-accent hover:text-accent-text',
+                                    )}
                                   >
-                                    {approved
-                                      ? `${m.allocatedMaxMarks}m`
-                                      : suggested
-                                        ? `AI ${m.allocatedMaxMarks}m`
-                                        : '—'}
+                                    {approved ? (
+                                      <>
+                                        <Check className="size-3" aria-hidden />
+                                        {`${m.allocatedMaxMarks}m`}
+                                      </>
+                                    ) : suggested ? (
+                                      `AI ${m.allocatedMaxMarks}m`
+                                    ) : (
+                                      '—'
+                                    )}
                                   </button>
                                 </td>
                               );
@@ -841,479 +911,552 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
                         ))}
                       </tbody>
                     </table>
-                  </div>
+                  </DataFrame>
                 )}
-              </div>
+              </SectionCard>
             </div>
           )}
 
           {/* SUBVIEW 2: SPREADSHEET EXERCISE-LEVEL GRADEBOOK & EXCEL IMPORT */}
           {subView === 'gradebook' && (
             <div className="space-y-4">
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              {/* Toolbar */}
+              <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-3 shadow-raise lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    value={gbSearch}
-                    onChange={(e) => setGbSearch(e.target.value)}
-                    placeholder="Filter students..."
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-48"
-                  />
-                  <span className="text-[11px] text-slate-500">
-                    Enter numeric mark, <code className="font-mono">0</code> (explicit zero),{' '}
-                    <code className="font-mono">ABS</code> (absent), <code className="font-mono">EX</code>{' '}
-                    (exempt), or leave blank (not graded).
+                  <div className="relative w-full sm:w-60">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+                    <Input
+                      type="search"
+                      value={gbSearch}
+                      onChange={(e) => setGbSearch(e.target.value)}
+                      placeholder={t('Filter students...')}
+                      aria-label={t('Filter students...')}
+                      className="pl-9"
+                    />
+                  </div>
+                  <span className="hidden items-center gap-1.5 text-xs text-muted xl:flex">
+                    <Keyboard className="size-3.5" aria-hidden />
+                    {t('Arrow keys / Enter to move')}
                   </span>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => void handleDownloadGradeTemplate()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Excel Template
-                  </button>
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-teal-600" />
-                    Import XLSX / CSV
+                  <Button variant="ghost" size="sm" onClick={() => void handleDownloadGradeTemplate()}>
+                    <Download aria-hidden />
+                    {t('Excel Template')}
+                  </Button>
+                  <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-control border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-hover focus-within:outline-2 focus-within:outline-focus">
+                    <FileSpreadsheet className="size-4 text-attained" aria-hidden />
+                    {t('Import XLSX / CSV')}
                     <input
                       type="file"
                       accept=".xlsx,.xls,.csv"
-                      className="hidden"
+                      className="sr-only"
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         if (f) void handleGradeImportUpload(f);
+                        e.target.value = '';
                       }}
                     />
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveGrades()}
-                    disabled={busy || !dirtyGradebook}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    <Save className="w-3.5 h-3.5" />
-                    {dirtyGradebook ? 'Save Grade Changes*' : 'Grades Saved'}
-                  </button>
+                  {dirtyGradebook && (
+                    <Button variant="ghost" size="sm" onClick={() => setCellValues(savedCellValues)} disabled={busy}>
+                      <Undo2 aria-hidden />
+                      {t('Discard')}
+                    </Button>
+                  )}
+                  <Button variant="primary" size="sm" onClick={() => void handleSaveGrades()} disabled={busy || !dirtyGradebook}>
+                    <Save aria-hidden />
+                    {dirtyGradebook ? t('Save Grade Changes*') : t('Grades Saved')}
+                  </Button>
                 </div>
               </div>
 
-              {/* Excel Grade Import Preview Gate */}
+              {/* Entry legend */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted">
+                <span>{t('Enter a mark, or:')}</span>
+                <span className="flex items-center gap-1.5">
+                  <kbd className="rounded-[5px] border border-line bg-subtle px-1.5 font-mono text-[11px] text-ink">0</kbd>
+                  {t('explicit zero')}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <kbd className="rounded-[5px] border border-line bg-subtle px-1.5 font-mono text-[11px] text-ink">ABS</kbd>
+                  {t('absent')}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <kbd className="rounded-[5px] border border-line bg-subtle px-1.5 font-mono text-[11px] text-ink">EX</kbd>
+                  {t('exempt')}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block h-4 w-6 rounded-[5px] border border-dashed border-line-strong" />
+                  {t('blank = not graded')}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="inline-block size-2 rounded-full bg-partial" />
+                  {t('unsaved')}
+                </span>
+              </div>
+
+              {/* Excel grade import preview gate */}
               {gradeImportPreview && (
-                <div className="bg-white dark:bg-slate-900 rounded-xl border-2 border-teal-400 dark:border-teal-700 p-4 space-y-3 text-xs">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h4 className="font-display font-bold text-sm">
-                        Grade Import Validation Preview — {gradeImportPreview.fileName}
-                      </h4>
-                      <p className="text-slate-500">
-                        Parsed {gradeImportPreview.rows.length} rows • Missing active students:{' '}
-                        {gradeImportPreview.missingEnrolledStudents.length}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setGradeImportPreview(null)}
-                        className="px-3 py-1.5 rounded border border-slate-300 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void handleCommitGradeImport()}
-                        className="px-3.5 py-1.5 rounded bg-teal-600 text-white font-semibold cursor-pointer"
-                      >
-                        Commit Validated Grades
-                      </button>
-                    </div>
+                <SectionCard
+                  className="border-accent/40 ring-1 ring-accent/20"
+                  title={t('Grade Import Validation Preview — {file}', { file: gradeImportPreview.fileName })}
+                  description={t('Parsed {n} rows · Missing active students: {m}', {
+                    n: gradeImportPreview.rows.length,
+                    m: gradeImportPreview.missingEnrolledStudents.length,
+                  })}
+                  actions={
+                    <>
+                      <Button variant="ghost" size="sm" onClick={() => setGradeImportPreview(null)}>
+                        {t('Cancel')}
+                      </Button>
+                      <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleCommitGradeImport()}>
+                        <CheckCircle2 aria-hidden />
+                        {t('Commit Validated Grades')}
+                      </Button>
+                    </>
+                  }
+                  padded={false}
+                >
+                  <div className="flex flex-wrap gap-2 px-5 pt-4">
+                    <Badge tone="attained">{t('{n} valid', { n: gradeImportPreview.rows.filter((r) => r.status === 'valid').length })}</Badge>
+                    <Badge tone="partial">
+                      {t('{n} overwrite', { n: gradeImportPreview.rows.filter((r) => r.status === 'warning_overwrite').length })}
+                    </Badge>
+                    <Badge tone="gap">
+                      {t('{n} with issues', { n: gradeImportPreview.rows.filter((r) => r.status !== 'valid' && r.status !== 'warning_overwrite').length })}
+                    </Badge>
                   </div>
                   {gradeImportPreview.hasOverwriteConflicts && (
-                    <label className="flex items-center gap-2 p-2.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={allowOverwrite}
-                        onChange={(e) => setAllowOverwrite(e.target.checked)}
-                      />
+                    <label className="mx-5 mt-4 flex cursor-pointer items-start gap-3 rounded-control border border-partial/25 bg-partial-soft px-3.5 py-3 text-[13px] text-ink">
+                      <input type="checkbox" checked={allowOverwrite} onChange={(e) => setAllowOverwrite(e.target.checked)} className="mt-0.5 size-4 accent-[var(--ui-accent)]" />
                       <span>
-                        <strong>Explicit Overwrite Confirmation:</strong> Some rows modify existing
-                        recorded marks. Check to confirm replacing existing grades (full revision
-                        audit trail will be preserved).
+                        <strong>{t('Explicit Overwrite Confirmation')}:</strong>{' '}
+                        {t('Some rows modify existing recorded marks. Check to confirm replacing existing grades (the full revision audit trail is preserved).')}
                       </span>
                     </label>
                   )}
-                  <div className="max-h-56 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded">
-                    <table className="w-full text-left">
-                      <thead className="bg-slate-50 dark:bg-slate-800">
+                  <DataFrame className="m-5 max-h-64">
+                    <table className="w-full border-separate border-spacing-0 text-left text-[13px]">
+                      <thead>
                         <tr>
-                          <th className="p-2">Row</th>
-                          <th className="p-2">Student ID</th>
-                          <th className="p-2">Name</th>
-                          <th className="p-2">Calc Total</th>
-                          <th className="p-2">Validation</th>
+                          {[t('Row'), t('Student ID'), t('Name'), t('Calc Total'), t('Validation')].map((h) => (
+                            <th key={h} className="sticky top-0 border-b border-line bg-subtle px-3 py-2 text-xs font-semibold text-muted">
+                              {h}
+                            </th>
+                          ))}
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      <tbody>
                         {gradeImportPreview.rows.map((r) => (
-                          <tr key={r.rowNumber}>
-                            <td className="p-2 font-mono">{r.rowNumber}</td>
-                            <td className="p-2 font-mono">{r.studentId}</td>
-                            <td className="p-2">{r.studentName}</td>
-                            <td className="p-2 font-mono">{r.calculatedTotal ?? '—'}</td>
-                            <td className="p-2">
+                          <tr key={r.rowNumber} className={cn(r.status !== 'valid' && r.status !== 'warning_overwrite' && 'bg-gap-soft/60')}>
+                            <td className="border-b border-line px-3 py-2 font-mono text-xs text-faint">{r.rowNumber}</td>
+                            <td className="border-b border-line px-3 py-2 font-mono text-xs">{r.studentId}</td>
+                            <td className="border-b border-line px-3 py-2">{r.studentName}</td>
+                            <td className="border-b border-line px-3 py-2 font-mono text-xs tabular-nums">{r.calculatedTotal ?? '—'}</td>
+                            <td className="border-b border-line px-3 py-2">
                               {r.status === 'valid' ? (
-                                <span className="text-teal-700 font-semibold">Valid</span>
+                                <Badge size="sm" tone="attained">
+                                  {t('Valid')}
+                                </Badge>
                               ) : r.status === 'warning_overwrite' ? (
-                                <span className="text-amber-700 font-semibold">
-                                  Overwrites existing mark
-                                </span>
+                                <Badge size="sm" tone="partial">
+                                  {t('Overwrites existing mark')}
+                                </Badge>
                               ) : (
-                                <span className="text-rose-600">{r.issues.join('; ')}</span>
+                                <span className="text-xs text-gap">{r.issues.join('; ')}</span>
                               )}
                             </td>
                           </tr>
                         ))}
                       </tbody>
                     </table>
-                  </div>
-                </div>
+                  </DataFrame>
+                </SectionCard>
               )}
 
-              {/* Spreadsheet Table */}
+              {/* Spreadsheet */}
               {selectedAssessment.items.length === 0 ? (
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
-                  This assessment uses a Project Rubric rather than paper exam exercises. Open the{' '}
-                  <button
-                    type="button"
-                    onClick={() => setSubView('rubric')}
-                    className="text-indigo-700 font-semibold underline cursor-pointer"
-                  >
-                    Project Rubric
-                  </button>{' '}
-                  tab to evaluate teams and students.
-                </div>
+                <EmptyState
+                  icon={<ListChecks />}
+                  title={t('This assessment is evaluated with a Project Rubric.')}
+                  description={t('It has no paper-exam exercises. Evaluate teams and individual contributions in the rubric view.')}
+                  action={
+                    <Button variant="outline" onClick={() => setSubView('rubric')}>
+                      {t('Project Rubric')} <ArrowRight aria-hidden />
+                    </Button>
+                  }
+                />
               ) : (
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300">
-                      <tr>
-                        <th className="px-3 py-2.5 font-semibold sticky left-0 bg-slate-50 dark:bg-slate-800/70">
-                          Student ID
-                        </th>
-                        <th className="px-3 py-2.5 font-semibold">Name</th>
-                        {selectedAssessment.items.map((it) => (
-                          <th key={it.id} className="px-3 py-2.5 text-center font-mono">
-                            <div>{it.numberLabel}</div>
-                            <div className="text-[10px] font-normal text-slate-500">
-                              Max {it.maxMarks ?? '?'} •{' '}
-                              {it.outcomeMappings
-                                .filter((m) => m.approvalStatus === 'professor_approved')
-                                .map((m) => m.cloId)
-                                .join(', ')}
-                            </div>
-                          </th>
-                        ))}
-                        <th className="px-3 py-2.5 text-right font-mono">Total</th>
-                        <th className="px-3 py-2.5 text-right font-mono">%</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {enrolments
-                        .filter((e) => {
-                          const s = studentByUid.get(e.studentUserId);
-                          const q = gbSearch.trim().toLowerCase();
-                          if (!q) return true;
-                          return (
-                            e.studentId.toLowerCase().includes(q) ||
-                            `${s?.firstName || ''} ${s?.lastName || ''}`.toLowerCase().includes(q)
-                          );
-                        })
-                        .map((enrol) => {
-                          const stu = studentByUid.get(enrol.studentUserId);
-                          const isWithdrawn = enrol.status === 'withdrawn';
-                          // Live preview total from current cell inputs
-                          const syntheticGrade: StudentAssessmentGrade = {
-                            id: 'preview',
-                            courseId: course.id,
-                            assessmentId: selectedAssessment.id,
-                            assessmentVersion: selectedAssessment.version,
-                            studentUserId: enrol.studentUserId,
-                            studentId: enrol.studentId,
-                            itemMarks: Object.fromEntries(
-                              selectedAssessment.items.map((it) => {
-                                const parsed = parseCell(
-                                  cellValues[`${enrol.studentUserId}::${it.id}`] ?? '',
-                                  it.maxMarks
-                                );
-                                return [
-                                  it.id,
-                                  {
-                                    itemId: it.id,
-                                    status: parsed.status,
-                                    earnedMarks: parsed.earnedMarks,
-                                  },
-                                ];
-                              })
-                            ),
-                            updatedAt: '',
-                            updatedBy: '',
-                          };
-                          const liveTotal = computeStudentAssessmentTotal(
-                            selectedAssessment,
-                            syntheticGrade,
-                            enrol.status
-                          );
+                (() => {
+                  const q = gbSearch.trim().toLowerCase();
+                  const rows = enrolments.filter((e) => {
+                    if (!q) return true;
+                    const s = studentByUid.get(e.studentUserId);
+                    return e.studentId.toLowerCase().includes(q) || `${s?.firstName || ''} ${s?.lastName || ''}`.toLowerCase().includes(q);
+                  });
+                  const items = selectedAssessment.items;
+                  const focusCell = (r: number, c: number) => {
+                    const el = document.querySelector<HTMLInputElement>(`[data-gb-cell="${r}:${c}"]`);
+                    if (el) {
+                      el.focus();
+                      el.select();
+                    }
+                  };
+                  const onCellKeyDown = (e: React.KeyboardEvent<HTMLInputElement>, r: number, c: number) => {
+                    const input = e.currentTarget;
+                    // A fully selected cell (as after focusing) moves immediately, like a spreadsheet.
+                    const allSelected = input.selectionStart === 0 && input.selectionEnd === input.value.length;
+                    const atStart = allSelected || (input.selectionStart === 0 && input.selectionEnd === 0);
+                    const atEnd = allSelected || input.selectionStart === input.value.length;
+                    if (e.key === 'ArrowDown' || (e.key === 'Enter' && !e.shiftKey)) {
+                      e.preventDefault();
+                      focusCell(r + 1, c);
+                    } else if (e.key === 'ArrowUp' || (e.key === 'Enter' && e.shiftKey)) {
+                      e.preventDefault();
+                      focusCell(r - 1, c);
+                    } else if (e.key === 'ArrowRight' && atEnd) {
+                      e.preventDefault();
+                      focusCell(r, c + 1);
+                    } else if (e.key === 'ArrowLeft' && atStart) {
+                      e.preventDefault();
+                      focusCell(r, c - 1);
+                    } else if (e.key === 'Escape') {
+                      const key = input.dataset.gbKey;
+                      if (key) setCellValues((prev) => ({ ...prev, [key]: savedCellValues[key] ?? '' }));
+                    }
+                  };
 
-                          return (
-                            <tr
-                              key={enrol.id}
-                              className={isWithdrawn ? 'opacity-50 bg-slate-50 dark:bg-slate-800/30' : ''}
-                            >
-                              <td className="px-3 py-2 font-mono">{enrol.studentId}</td>
-                              <td className="px-3 py-2 font-medium whitespace-nowrap">
-                                {stu ? `${stu.firstName} ${stu.lastName}` : enrol.studentId}
-                                {isWithdrawn && (
-                                  <span className="ml-1.5 text-[10px] text-rose-600">(Withdrawn)</span>
-                                )}
+                  // Column statistics from current cell inputs (display only).
+                  const colStats = items.map((it) => {
+                    let sum = 0;
+                    let n = 0;
+                    for (const e of rows) {
+                      if (e.status === 'withdrawn') continue;
+                      const p = parseCell(cellValues[`${e.studentUserId}::${it.id}`] ?? '', it.maxMarks);
+                      if (p.earnedMarks !== null && !p.invalid) {
+                        sum += p.earnedMarks;
+                        n += 1;
+                      }
+                    }
+                    return { avg: n ? sum / n : null, n };
+                  });
+
+                  return (
+                    <DataFrame label={t('Exercise Gradebook')} className="max-h-[70vh]">
+                      <table className="w-full border-separate border-spacing-0 text-left text-[13px]">
+                        <thead>
+                          <tr>
+                            <th className="sticky top-0 left-0 z-30 min-w-[112px] border-b border-line bg-subtle px-3 py-2.5 text-xs font-semibold text-muted">
+                              {t('Student ID')}
+                            </th>
+                            <th className="sticky top-0 left-[112px] z-30 min-w-[180px] border-r border-b border-line bg-subtle px-3 py-2.5 text-xs font-semibold text-muted">
+                              {t('Name')}
+                            </th>
+                            {items.map((it) => {
+                              const clos = it.outcomeMappings
+                                .filter((m) => m.approvalStatus === 'professor_approved')
+                                .map((m) => cloCodeById.get(m.cloId) ?? m.cloId);
+                              return (
+                                <th key={it.id} className="sticky top-0 z-20 min-w-[92px] border-b border-line bg-subtle px-2 py-2 text-center align-top">
+                                  <div className="text-xs font-semibold text-ink">{it.numberLabel}</div>
+                                  <div className="text-[11px] font-normal text-faint tabular-nums">
+                                    {t('Max {n}', { n: it.maxMarks ?? '?' })}
+                                  </div>
+                                  {clos.length > 0 && (
+                                    <div className="mt-1 flex flex-wrap justify-center gap-0.5">
+                                      {clos.map((c) => (
+                                        <span key={c} className="rounded-[4px] bg-accent-soft px-1 text-[10px] font-semibold text-accent-text">
+                                          {c}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </th>
+                              );
+                            })}
+                            <th className="sticky top-0 z-20 min-w-[96px] border-b border-l border-line bg-subtle px-3 py-2.5 text-right text-xs font-semibold text-muted">
+                              {t('Total')}
+                            </th>
+                            <th className="sticky top-0 z-20 min-w-[72px] border-b border-line bg-subtle px-3 py-2.5 text-right text-xs font-semibold text-muted">%</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((enrol, rowIndex) => {
+                            const stu = studentByUid.get(enrol.studentUserId);
+                            const isWithdrawn = enrol.status === 'withdrawn';
+                            // Live preview total from current cell inputs (same engine as before).
+                            const syntheticGrade: StudentAssessmentGrade = {
+                              id: 'preview',
+                              courseId: course.id,
+                              assessmentId: selectedAssessment.id,
+                              assessmentVersion: selectedAssessment.version,
+                              studentUserId: enrol.studentUserId,
+                              studentId: enrol.studentId,
+                              itemMarks: Object.fromEntries(
+                                items.map((it) => {
+                                  const parsed = parseCell(cellValues[`${enrol.studentUserId}::${it.id}`] ?? '', it.maxMarks);
+                                  return [it.id, { itemId: it.id, status: parsed.status, earnedMarks: parsed.earnedMarks }];
+                                }),
+                              ),
+                              updatedAt: '',
+                              updatedBy: '',
+                            };
+                            const liveTotal = computeStudentAssessmentTotal(selectedAssessment, syntheticGrade, enrol.status);
+                            const rowBg = isWithdrawn ? 'bg-subtle' : 'bg-surface group-hover:bg-hover';
+
+                            return (
+                              <tr key={enrol.id} className={cn('group', isWithdrawn && 'text-faint')}>
+                                <td className={cn('sticky left-0 z-10 border-b border-line px-3 py-1 font-mono text-xs', rowBg)}>{enrol.studentId}</td>
+                                <td className={cn('sticky left-[112px] z-10 border-r border-b border-line px-3 py-1 font-medium whitespace-nowrap', rowBg)}>
+                                  {stu ? `${stu.firstName} ${stu.lastName}` : enrol.studentId}
+                                  {isWithdrawn && (
+                                    <Badge size="sm" tone="gap" className="ml-2">
+                                      {t('Withdrawn')}
+                                    </Badge>
+                                  )}
+                                </td>
+                                {items.map((it, colIndex) => {
+                                  const key = `${enrol.studentUserId}::${it.id}`;
+                                  const val = cellValues[key] ?? '';
+                                  const parsed = parseCell(val, it.maxMarks);
+                                  const dirty = (savedCellValues[key] ?? '') !== val;
+                                  return (
+                                    <td key={it.id} className={cn('border-b border-line p-1 text-center', isWithdrawn ? 'bg-subtle' : 'group-hover:bg-hover/60')}>
+                                      <div className="relative">
+                                        <input
+                                          type="text"
+                                          inputMode="decimal"
+                                          autoComplete="off"
+                                          spellCheck={false}
+                                          disabled={isWithdrawn}
+                                          value={val}
+                                          data-gb-cell={`${rowIndex}:${colIndex}`}
+                                          data-gb-key={key}
+                                          onFocus={(e) => e.currentTarget.select()}
+                                          onKeyDown={(e) => onCellKeyDown(e, rowIndex, colIndex)}
+                                          onChange={(e) => {
+                                            setCellValues((prev) => ({ ...prev, [key]: e.target.value }));
+                                            setDirtyGradebook(true);
+                                          }}
+                                          aria-label={`${enrol.studentId} ${it.numberLabel}`}
+                                          aria-invalid={parsed.invalid || undefined}
+                                          className={cn(
+                                            'h-8 w-full min-w-[72px] rounded-[7px] border px-2 text-center font-mono text-[13px] tabular-nums transition-[border-color,box-shadow,background-color] duration-120 outline-none',
+                                            'focus:border-accent focus:bg-surface focus:shadow-[0_0_0_3px_color-mix(in_oklab,var(--ui-accent)_22%,transparent)]',
+                                            parsed.invalid
+                                              ? 'border-danger bg-danger-soft text-danger'
+                                              : parsed.status === 'absent'
+                                                ? 'border-transparent bg-partial-soft font-semibold text-partial'
+                                                : parsed.status === 'exempt'
+                                                  ? 'border-transparent bg-descriptive-soft font-semibold text-descriptive'
+                                                  : parsed.status === 'zero'
+                                                    ? 'border-transparent bg-gap-soft text-gap'
+                                                    : val === ''
+                                                      ? 'border-dashed border-line-strong bg-transparent'
+                                                      : 'border-transparent bg-transparent text-ink hover:border-line',
+                                            isWithdrawn && 'cursor-not-allowed opacity-50',
+                                          )}
+                                        />
+                                        {dirty && <span aria-hidden className="absolute top-1 right-1 size-1.5 rounded-full bg-partial" />}
+                                      </div>
+                                    </td>
+                                  );
+                                })}
+                                <td className={cn('border-b border-l border-line px-3 py-1 text-right font-mono text-[13px] font-semibold tabular-nums', isWithdrawn ? 'bg-subtle' : 'text-ink')}>
+                                  {liveTotal.earnedMarks !== null ? `${roundDisplay(liveTotal.earnedMarks, 1)}/${liveTotal.maxMarks}` : liveTotal.status}
+                                </td>
+                                <td className={cn('border-b border-line px-3 py-1 text-right font-mono text-[13px] font-semibold tabular-nums', isWithdrawn ? 'bg-subtle' : 'text-accent-text')}>
+                                  {liveTotal.percent !== null ? `${roundDisplay(liveTotal.percent, 1)}%` : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr>
+                            <td colSpan={2} className="sticky bottom-0 left-0 z-20 border-t border-r border-line bg-subtle px-3 py-2 text-xs font-semibold text-muted">
+                              {t('Class average')}
+                            </td>
+                            {colStats.map((s, i) => (
+                              <td key={items[i].id} className="sticky bottom-0 z-10 border-t border-line bg-subtle px-2 py-2 text-center text-xs font-semibold text-ink tabular-nums">
+                                {s.avg !== null ? roundDisplay(s.avg, 1) : '—'}
+                                <span className="block text-[10px] font-normal text-faint">{t('n = {n}', { n: s.n })}</span>
                               </td>
-                              {selectedAssessment.items.map((it) => {
-                                const key = `${enrol.studentUserId}::${it.id}`;
-                                const val = cellValues[key] ?? '';
-                                const parsed = parseCell(val, it.maxMarks);
-                                return (
-                                  <td key={it.id} className="px-2 py-1.5 text-center">
-                                    <input
-                                      type="text"
-                                      disabled={isWithdrawn}
-                                      value={val}
-                                      onChange={(e) => {
-                                        setCellValues((prev) => ({
-                                          ...prev,
-                                          [key]: e.target.value,
-                                        }));
-                                        setDirtyGradebook(true);
-                                      }}
-                                      aria-label={`${enrol.studentId} ${it.numberLabel}`}
-                                      className={`w-16 text-center font-mono px-1.5 py-1 rounded border text-xs ${
-                                        parsed.invalid
-                                          ? 'border-rose-500 bg-rose-50 dark:bg-rose-950/40 text-rose-700'
-                                          : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950'
-                                      }`}
-                                    />
-                                  </td>
-                                );
-                              })}
-                              <td className="px-3 py-2 text-right font-mono font-bold tabular-nums">
-                                {liveTotal.earnedMarks !== null
-                                  ? `${roundDisplay(liveTotal.earnedMarks, 1)}/${liveTotal.maxMarks}`
-                                  : liveTotal.status}
-                              </td>
-                              <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-indigo-700 dark:text-indigo-400">
-                                {liveTotal.percent !== null
-                                  ? `${roundDisplay(liveTotal.percent, 1)}%`
-                                  : '—'}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                    </tbody>
-                  </table>
-                </div>
+                            ))}
+                            <td colSpan={2} className="sticky bottom-0 border-t border-l border-line bg-subtle" />
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </DataFrame>
+                  );
+                })()
               )}
 
-              {/* Audit Trail of Grade Imports */}
+              {/* Grade import audit trail */}
               {gradeImports.filter((gi) => gi.assessmentId === selectedAssessment.id).length > 0 && (
-                <div className="bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 text-xs space-y-1.5">
-                  <h4 className="font-semibold text-slate-700 dark:text-slate-300">
-                    Grade Import Audit Log
-                  </h4>
-                  {gradeImports
-                    .filter((gi) => gi.assessmentId === selectedAssessment.id)
-                    .map((gi) => (
-                      <p key={gi.id} className="text-slate-500">
-                        • {new Date(gi.importedAt).toLocaleString()} — <strong>{gi.fileName}</strong>{' '}
-                        by {gi.importedBy}: {gi.summary}
-                      </p>
-                    ))}
-                </div>
+                <SectionCard title={t('Grade Import Audit Log')}>
+                  <ol className="relative m-0 list-none space-y-3 p-0 before:absolute before:top-1 before:bottom-1 before:left-[5px] before:w-px before:bg-line">
+                    {gradeImports
+                      .filter((gi) => gi.assessmentId === selectedAssessment.id)
+                      .map((gi) => (
+                        <li key={gi.id} className="relative pl-6 text-[13px]">
+                          <span aria-hidden className="absolute top-1.5 left-0 size-[11px] rounded-full border-2 border-surface bg-attained" />
+                          <p className="m-0 text-ink">
+                            <strong className="font-medium">{gi.fileName}</strong> · {gi.summary}
+                          </p>
+                          <p className="m-0 text-xs text-faint">
+                            {gi.importedBy} · {new Date(gi.importedAt).toLocaleString()}
+                          </p>
+                        </li>
+                      ))}
+                  </ol>
+                </SectionCard>
               )}
             </div>
           )}
 
+
           {/* SUBVIEW 3: CONFIGURABLE PROJECT RUBRIC GRID */}
           {subView === 'rubric' && (
-            <div className="space-y-4">
-              <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h4 className="font-display font-bold text-sm flex items-center gap-2">
-                    <ClipboardList className="w-4 h-4 text-indigo-700" />
-                    {activeRubric ? activeRubric.name : 'Project & Practical Assessment Rubric'}
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {activeRubric
-                      ? activeRubric.frameworkLabel || activeRubric.calculationMethodology
-                      : 'Upload your institutional rubric (PDF/DOCX/XLSX) or attach a rubric to this assessment.'}
-                  </p>
+            <div className="space-y-5">
+              <section
+                aria-labelledby="rubric-title"
+                className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex min-w-0 gap-3.5">
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-accent-soft text-accent-text">
+                    <ClipboardList className="size-5" aria-hidden />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <h3 id="rubric-title" className="m-0 text-[15px] leading-6 font-semibold text-ink">
+                      {activeRubric ? activeRubric.name : t('Project & Practical Assessment Rubric')}
+                    </h3>
+                    <p className="m-0 max-w-2xl text-[13px] leading-5 text-muted">
+                      {activeRubric
+                        ? activeRubric.frameworkLabel || activeRubric.calculationMethodology
+                        : t('Upload your institutional rubric (PDF/DOCX/XLSX) or attach a rubric to this assessment.')}
+                    </p>
+                  </div>
                 </div>
-                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer shrink-0">
-                  <Upload className="w-3.5 h-3.5" />
-                  Import Institutional Rubric (AI)
+                <label
+                  className={cn(
+                    'inline-flex h-9 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-control border border-line bg-surface px-3.5 text-sm font-medium whitespace-nowrap text-ink transition-colors duration-120 select-none hover:bg-hover',
+                    'focus-within:shadow-[0_0_0_3px_color-mix(in_oklab,var(--ui-accent)_30%,transparent)]',
+                  )}
+                >
+                  <Upload className="size-4" aria-hidden />
+                  {t('Import Institutional Rubric (AI)')}
                   <input
                     type="file"
                     accept=".pdf,.docx,.xlsx,.csv,.txt"
-                    className="hidden"
+                    className="sr-only"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
                       if (f) void handleRubricFileImport(f);
                     }}
                   />
                 </label>
-              </div>
+              </section>
 
               {activeRubric ? (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   {activeRubric.isIllustrativeDemo && (
-                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-3 text-xs text-amber-900 dark:text-amber-200">
-                      <strong>Illustrative Demonstration Grid:</strong> This business plan rubric is
-                      a clearly labelled demonstration example—not an official FIBAA or ABET
-                      accreditation grid. Group scores remain distinct from individual contribution
-                      scores.
-                    </div>
+                    <Callout tone="partial" icon={<AlertTriangle />} title={t('Illustrative Demonstration Grid')}>
+                      {t(
+                        'This business plan rubric is a clearly labelled demonstration example—not an official FIBAA or ABET accreditation grid. Group scores remain distinct from individual contribution scores.'
+                      )}
+                    </Callout>
                   )}
 
-                  {activeRubric.isGroupProject && distinctGroups.length > 0 && (
-                    <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-xs">
-                        <span className="font-semibold">Select Project Group:</span>
-                        <select
-                          value={selectedGroupName}
-                          onChange={(e) => setSelectedGroupName(e.target.value)}
-                          className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-semibold"
-                        >
-                          {distinctGroups.map((g) => (
-                            <option key={g} value={g}>
-                              {g}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div className="text-xs font-mono">
-                        Group Rubric Total:{' '}
-                        <strong>
-                          {activeRubric.criteria.reduce(
-                            (s, c) => s + (activeEval?.criterionScores[c.id]?.awardedMarks ?? 0),
-                            0
-                          )}{' '}
-                          / {activeRubric.criteria.reduce((s, c) => s + c.maxMarks, 0)}
-                        </strong>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="space-y-3">
-                    {activeRubric.criteria.map((crit) => {
-                      const currentScore = activeEval?.criterionScores[crit.id];
-                      return (
-                        <div
-                          key={crit.id}
-                          className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-3"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-2">
-                            <div>
-                              <h5 className="font-semibold text-sm text-slate-900 dark:text-white">
-                                {crit.name}
-                              </h5>
-                              <p className="text-xs text-slate-500">{crit.description}</p>
-                            </div>
-                            <div className="text-right text-xs font-mono">
-                              <span className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 font-bold">
-                                {crit.cloIds.join(', ')}
-                              </span>
-                              <span className="ml-2 font-bold">
-                                {currentScore?.awardedMarks ?? '—'} / {crit.maxMarks}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                            {crit.levels.map((lvl) => {
-                              const selected = currentScore?.selectedLevelId === lvl.id;
-                              const midMark = Math.round((lvl.minMarks + lvl.maxMarks) / 2);
-                              return (
-                                <button
-                                  key={lvl.id}
-                                  type="button"
-                                  onClick={() => void handleSaveRubricScore(crit.id, lvl.id, midMark)}
-                                  className={`p-3 rounded-lg border text-left text-xs cursor-pointer transition-colors ${
-                                    selected
-                                      ? 'border-teal-600 bg-teal-50/70 dark:bg-teal-950/40'
-                                      : 'border-slate-200 dark:border-slate-800 hover:border-indigo-400'
-                                  }`}
-                                >
-                                  <div className="flex items-center justify-between font-semibold">
-                                    <span>{lvl.label}</span>
-                                    <span className="font-mono text-[11px]">
-                                      {lvl.minMarks}–{lvl.maxMarks}
-                                    </span>
-                                  </div>
-                                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-400">
-                                    {lvl.descriptor}
-                                  </p>
-                                  {selected && (
-                                    <div className="mt-1.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300 flex items-center gap-1">
-                                      <Check className="w-3 h-3" /> Selected ({currentScore?.awardedMarks}m)
-                                    </div>
-                                  )}
-                                </button>
-                              );
-                            })}
+                  <SectionCard
+                    title={t('Rubric scoring grid')}
+                    description={t('Select a performance level for each criterion. Scores save immediately.')}
+                    actions={
+                      activeRubric.isGroupProject && distinctGroups.length > 0 ? (
+                        <div className="flex flex-wrap items-center gap-3">
+                          <label className="flex items-center gap-2 text-xs font-medium text-muted">
+                            {t('Select Project Group:')}
+                            <SelectField
+                              value={selectedGroupName}
+                              onChange={(e) => setSelectedGroupName(e.target.value)}
+                              className="h-8 text-[13px] font-medium"
+                            >
+                              {distinctGroups.map((g) => (
+                                <option key={g} value={g}>
+                                  {g}
+                                </option>
+                              ))}
+                            </SelectField>
+                          </label>
+                          <div className="rounded-control border border-line bg-subtle px-3 py-1.5 text-xs text-muted">
+                            {t('Group Rubric Total:')}{' '}
+                            <strong className="font-semibold text-ink tabular-nums">
+                              {activeRubric.criteria.reduce(
+                                (s, c) => s + (activeEval?.criterionScores[c.id]?.awardedMarks ?? 0),
+                                0
+                              )}{' '}
+                              / {activeRubric.criteria.reduce((s, c) => s + c.maxMarks, 0)}
+                            </strong>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      ) : undefined
+                    }
+                    padded={false}
+                  >
+                    <RubricGrid
+                      criteria={activeRubric.criteria}
+                      criterionScores={activeEval?.criterionScores}
+                      cloCodeById={cloCodeById}
+                      onSelect={(criterionId, levelId, midMark) => void handleSaveRubricScore(criterionId, levelId, midMark)}
+                    />
+                  </SectionCard>
 
                   {/* Separate Individual Contribution Tracking for Group Projects */}
                   {activeRubric.isGroupProject && currentGroupMembers.length > 0 && (
-                    <div className="bg-slate-50 dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 space-y-2 text-xs">
-                      <h5 className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                        <CheckCircle2 className="w-4 h-4 text-teal-600" />
-                        Distinct Individual Contribution Scores — {selectedGroupName}
-                      </h5>
-                      <p className="text-slate-500">
-                        Group rubric marks are never assumed to demonstrate equal individual
-                        attainment. Individual contributions are tracked separately:
-                      </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-1">
+                    <SectionCard
+                      title={
+                        <span className="inline-flex items-center gap-2">
+                          <CheckCircle2 className="size-4 text-attained" aria-hidden />
+                          {t('Distinct Individual Contribution Scores — {group}', { group: selectedGroupName })}
+                        </span>
+                      }
+                      description={t(
+                        'Group rubric marks are never assumed to demonstrate equal individual attainment. Individual contributions are tracked separately:'
+                      )}
+                    >
+                      <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2 lg:grid-cols-4">
                         {currentGroupMembers.map((m) => {
                           const stu = studentByUid.get(m.studentUserId);
                           const indiv = activeEval?.individualContributionMarks?.[m.studentUserId];
+                          const hasIndiv = indiv !== undefined && indiv !== null;
                           return (
-                            <div
+                            <li
                               key={m.id}
-                              className="p-2.5 rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex items-center justify-between"
+                              className="flex items-center justify-between gap-2 rounded-control border border-line bg-surface px-3 py-2.5"
                             >
-                              <span>
+                              <span className="min-w-0 truncate text-[13px] font-medium text-ink">
                                 {stu ? `${stu.firstName} ${stu.lastName}` : m.studentId}
                               </span>
-                              <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                                {indiv !== undefined && indiv !== null ? `${indiv}%` : 'Pending'}
-                              </span>
-                            </div>
+                              <Badge size="sm" tone={hasIndiv ? 'accent' : 'not-graded'} className="tabular-nums">
+                                {hasIndiv ? `${indiv}%` : t('Pending')}
+                              </Badge>
+                            </li>
                           );
                         })}
-                      </div>
-                    </div>
+                      </ul>
+                    </SectionCard>
                   )}
                 </div>
               ) : (
-                <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
-                  No rubric attached to this assessment yet. Select &ldquo;Final Entrepreneurship
-                  Project&rdquo; to inspect the illustrative MGT 440 rubric, or upload your own
-                  institutional rubric above.
-                </div>
+                <EmptyState
+                  icon={<ClipboardList />}
+                  title={t('No rubric attached to this assessment yet')}
+                  description={t(
+                    'Select “Final Entrepreneurship Project” to inspect the illustrative MGT 440 rubric, or upload your own institutional rubric above.'
+                  )}
+                />
               )}
             </div>
           )}
@@ -1322,3 +1465,113 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
     </div>
   );
 };
+
+/* ───────────────────────── Presentational helpers (alignment & rubric sub-views) ───────────────────────── */
+
+/** Criteria × performance-level grid. Each level cell saves the level's mid-mark, as before. */
+function RubricGrid({
+  criteria,
+  criterionScores,
+  cloCodeById,
+  onSelect,
+}: {
+  criteria: AssessmentRubric['criteria'];
+  criterionScores: RubricEvaluationRecord['criterionScores'] | undefined;
+  cloCodeById: Map<string, string>;
+  onSelect: (criterionId: string, levelId: string, midMark: number) => void;
+}) {
+  const t = useT();
+  const levelCount = Math.max(0, ...criteria.map((c) => c.levels.length));
+  const headers = Array.from({ length: levelCount }, (_, i) => {
+    const labels = criteria.map((c) => c.levels[i]?.label);
+    const first = labels[0];
+    return first && labels.every((l) => l === first) ? first : t('Level {n}', { n: i + 1 });
+  });
+
+  return (
+    <DataFrame className="rounded-none rounded-b-card border-0" label={t('Rubric criteria by performance level')}>
+      <table className="w-full border-separate border-spacing-0 text-[13px]">
+        <thead>
+          <tr>
+            <th
+              scope="col"
+              className="sticky left-0 z-10 min-w-52 border-b border-r border-line bg-subtle px-4 py-2.5 text-left text-xs font-semibold text-muted"
+            >
+              {t('Criterion')}
+            </th>
+            {headers.map((h, i) => (
+              <th key={i} scope="col" className="border-b border-l border-line bg-subtle px-3 py-2.5 text-left text-xs font-semibold text-ink">
+                {h}
+              </th>
+            ))}
+            <th scope="col" className="border-b border-l border-line bg-subtle px-3 py-2.5 text-right text-xs font-semibold text-muted">
+              {t('Score')}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {criteria.map((crit) => {
+            const currentScore = criterionScores?.[crit.id];
+            return (
+              <tr key={crit.id}>
+                <th
+                  scope="row"
+                  className="sticky left-0 z-10 w-64 max-w-72 border-b border-r border-line bg-surface px-4 py-3 text-left align-top font-normal"
+                >
+                  <div className="font-semibold text-ink">{crit.name}</div>
+                  {crit.description && <p className="m-0 mt-0.5 line-clamp-3 text-xs leading-5 text-muted">{crit.description}</p>}
+                  {crit.cloIds.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {crit.cloIds.map((id) => (
+                        <Badge key={id} size="sm" tone="accent">
+                          {cloCodeById.get(id) ?? id}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                </th>
+                {Array.from({ length: levelCount }, (_, i) => {
+                  const lvl = crit.levels[i];
+                  if (!lvl) return <td key={i} className="border-b border-l border-line bg-subtle/40" />;
+                  const selected = currentScore?.selectedLevelId === lvl.id;
+                  const midMark = Math.round((lvl.minMarks + lvl.maxMarks) / 2);
+                  return (
+                    <td key={lvl.id} className="border-b border-l border-line p-1.5 align-top">
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => onSelect(crit.id, lvl.id, midMark)}
+                        className={cn(
+                          'flex h-full min-h-24 w-full min-w-44 flex-col gap-1 rounded-[10px] border p-2.5 text-left transition-[border-color,background-color] duration-120',
+                          selected
+                            ? 'border-attained/40 bg-attained-soft ring-1 ring-attained/30 ring-inset'
+                            : 'border-transparent hover:border-line-strong hover:bg-hover',
+                        )}
+                      >
+                        <span className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-ink">{lvl.label}</span>
+                          <span className="text-[11px] font-medium text-muted tabular-nums">
+                            {lvl.minMarks}–{lvl.maxMarks}
+                          </span>
+                        </span>
+                        <span className="text-[11.5px] leading-5 text-muted">{lvl.descriptor}</span>
+                        {selected && (
+                          <span className="mt-auto inline-flex items-center gap-1 pt-1 text-[11px] font-semibold text-attained tabular-nums">
+                            <Check className="size-3" aria-hidden /> {t('Selected ({n}m)', { n: currentScore?.awardedMarks ?? '—' })}
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                  );
+                })}
+                <td className="border-b border-l border-line px-3 py-3 text-right align-top font-semibold whitespace-nowrap text-ink tabular-nums">
+                  {currentScore?.awardedMarks ?? '—'} / {crit.maxMarks}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </DataFrame>
+  );
+}

@@ -157,7 +157,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
 
       {/* 4 Primary KPI Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Active Classrooms</span>
             <Radio className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
@@ -170,7 +170,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </p>
         </div>
 
-        <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Live Participants</span>
             <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
@@ -183,7 +183,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </p>
         </div>
 
-        <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Recorded Accuracy</span>
             <BarChart3 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -198,7 +198,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </p>
         </div>
 
-        <div className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <div className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex items-center justify-between text-xs font-medium text-slate-500 dark:text-slate-400">
             <span>Question Bank & Objectives</span>
             <BookOpen className="w-4 h-4 text-violet-600 dark:text-violet-400" />
@@ -214,7 +214,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
 
       {/* Active Session Spotlight */}
       {activeRow ? (
-        <section className="p-6 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800">
+        <section className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <p className="text-xs font-medium uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
@@ -255,7 +255,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </div>
         </section>
       ) : (
-        <section className="p-8 rounded-xl bg-white dark:bg-[#111827] border border-dashed border-slate-300 dark:border-slate-700 text-center">
+        <section className="p-8 rounded-xl bg-white dark:bg-slate-900 border border-dashed border-slate-300 dark:border-slate-700 text-center">
           <Layers className="w-8 h-8 mx-auto text-slate-400" />
           <h2 className="mt-3 text-lg font-display font-semibold text-slate-900 dark:text-slate-50">
             No classroom sessions yet
@@ -290,7 +290,7 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           {DEMO_PRESETS.map((preset) => (
             <div
               key={preset.id}
-              className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4"
+              className="p-5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4"
             >
               <div>
                 <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400">
@@ -441,7 +441,7 @@ export const TeacherSessionsView: React.FC<SessionsManagerProps> = ({
       {showCreateForm && (
         <form
           onSubmit={handleSubmit}
-          className="p-6 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 space-y-5"
+          className="p-6 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-5"
         >
           <h2 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-50">
             New Classroom Session
@@ -617,7 +617,7 @@ export const TeacherSessionsView: React.FC<SessionsManagerProps> = ({
       {/* Session List */}
       <div className="space-y-3">
         {sessions.length === 0 ? (
-          <div className="p-8 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-600 dark:text-slate-400">
+          <div className="p-8 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-center text-sm text-slate-600 dark:text-slate-400">
             No classroom sessions created yet. Use the form above to start your first diagnostic classroom.
           </div>
         ) : (
@@ -626,7 +626,7 @@ export const TeacherSessionsView: React.FC<SessionsManagerProps> = ({
             return (
               <div
                 key={row.session.id}
-                className={`p-5 rounded-xl bg-white dark:bg-[#111827] border transition-colors ${
+                className={`p-5 rounded-xl bg-white dark:bg-slate-900 border transition-colors ${
                   isSelected
                     ? 'border-indigo-500 dark:border-indigo-500'
                     : 'border-slate-200 dark:border-slate-800'

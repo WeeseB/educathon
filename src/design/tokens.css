@@ -1,0 +1,164 @@
+/*
+ * ConceptLens design tokens (built on the HorizonX App UI Kit token set).
+ *
+ * One source of truth for colour, shape, motion and type in both portals.
+ * Components use the Tailwind classes mapped in src/index.css (bg-surface, text-muted,
+ * border-line, bg-accent, text-attained, ...) or these --ui-* variables. Never hard-code a colour.
+ *
+ * Theme: light by default; dark when <html> has the `.dark` class (set by AppContext) or
+ * data-theme="dark". Both selectors are kept so kit components and legacy `dark:` classes agree.
+ */
+
+:root {
+  /* Brand: ConceptLens deep indigo, academic teal. */
+  --ui-accent: #3730a3;
+  --ui-brand-ink: #1e1b4b;
+  --ui-teal: #0d9488;
+
+  --ui-radius-control: 10px;
+  --ui-radius-card: 14px;
+  --ui-radius-pill: 999px;
+
+  --ui-dur-fast: 120ms;
+  --ui-dur-exit: 150ms;
+  --ui-dur-enter: 220ms;
+  --ui-dur-slow: 260ms;
+  --ui-ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ui-ease-in: cubic-bezier(0.4, 0, 1, 1);
+
+  --ui-font: "Inter", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --ui-font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --ui-sidebar-w: 256px;
+  --ui-topbar-h: 56px;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --ui-page: #f7f7f9;
+  --ui-surface: #ffffff;
+  --ui-subtle: #f3f4f6;
+  --ui-hover: #f3f4f6;
+  --ui-active: #e5e7eb;
+  --ui-border: #e4e4e9;
+  --ui-border-strong: #d4d4dc;
+  --ui-border-input: #8a8a96;
+  --ui-text: #16161d;
+  --ui-text-muted: #4f4f5c;
+  --ui-text-subtle: #6e6e7a;
+  --ui-accent-fg: #ffffff;
+  --ui-accent-hover: color-mix(in oklab, var(--ui-accent) 86%, black);
+  --ui-accent-soft: color-mix(in oklab, var(--ui-accent) 8%, var(--ui-surface));
+  --ui-accent-text: color-mix(in oklab, var(--ui-accent) 92%, black);
+  --ui-focus: var(--ui-accent);
+  --ui-danger: #dc2626;
+  --ui-danger-fg: #ffffff;
+  --ui-danger-soft: #fef2f2;
+  --ui-success: #0f766e;
+  --ui-success-soft: #effaf8;
+  --ui-warning: #b45309;
+  --ui-warning-soft: #fffbeb;
+  --ui-info: #1d4ed8;
+  --ui-info-soft: #eff6ff;
+  --ui-code-bg: #f3f4f6;
+  --ui-scrim: rgb(12 10 30 / 0.36);
+  --ui-shadow-float: 0 1px 2px rgb(22 22 29 / 0.06), 0 12px 32px -8px rgb(22 22 29 / 0.18);
+  --ui-shadow-raise: 0 1px 2px rgb(22 22 29 / 0.05), 0 1px 3px rgb(22 22 29 / 0.04);
+  --ui-sidebar-bg: #ffffff;
+
+  /* Academic semantics: attainment and evidence states. Text colours pass 4.5:1 on their soft fill. */
+  --ui-attained: #0f766e;
+  --ui-attained-soft: #e6f6f3;
+  --ui-gap: #be123c;
+  --ui-gap-soft: #fff1f3;
+  --ui-partial: #b45309;
+  --ui-partial-soft: #fff7e6;
+  --ui-descriptive: #4338ca;
+  --ui-descriptive-soft: #eef0ff;
+  --ui-formative: #0369a1;
+  --ui-formative-soft: #ecf7fd;
+  --ui-not-graded: #6e6e7a;
+  --ui-not-graded-soft: #f3f4f6;
+
+  /* Heatmap ramp, 0 % → 100 % attainment (diverging around the threshold: rose → amber → teal). */
+  --ui-heat-0: #fde2e6;
+  --ui-heat-1: #fdebd3;
+  --ui-heat-2: #f6f1d0;
+  --ui-heat-3: #d5efe8;
+  --ui-heat-4: #a9e0d4;
+  --ui-heat-text: #16161d;
+
+  /* Chart series. */
+  --ui-chart-1: #4f46e5;
+  --ui-chart-2: #0d9488;
+  --ui-chart-3: #d97706;
+  --ui-chart-4: #db2777;
+  --ui-chart-5: #0284c7;
+  --ui-chart-grid: #e7e7ec;
+  --ui-chart-axis: #6e6e7a;
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ui-page: #0a0a12;
+  --ui-surface: #12121c;
+  --ui-subtle: #1a1a26;
+  --ui-hover: #1e1e2b;
+  --ui-active: #282838;
+  --ui-border: #262636;
+  --ui-border-strong: #33334a;
+  --ui-border-input: #6e6e82;
+  --ui-text: #f5f5f8;
+  --ui-text-muted: #a8a8b8;
+  --ui-text-subtle: #8a8a9c;
+  --ui-accent: #6366f1;
+  --ui-accent-fg: #ffffff;
+  --ui-accent-hover: color-mix(in oklab, var(--ui-accent) 84%, white);
+  --ui-accent-soft: color-mix(in oklab, var(--ui-accent) 18%, var(--ui-surface));
+  --ui-accent-text: color-mix(in oklab, var(--ui-accent) 40%, white);
+  --ui-focus: color-mix(in oklab, var(--ui-accent) 55%, white);
+  --ui-danger: #f87171;
+  --ui-danger-fg: #16161d;
+  --ui-danger-soft: #2a1418;
+  --ui-success: #2dd4bf;
+  --ui-success-soft: #0c2724;
+  --ui-warning: #fbbf24;
+  --ui-warning-soft: #2a2010;
+  --ui-info: #60a5fa;
+  --ui-info-soft: #101e36;
+  --ui-code-bg: #0c0c14;
+  --ui-scrim: rgb(0 0 0 / 0.6);
+  --ui-shadow-float: 0 1px 2px rgb(0 0 0 / 0.5), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  --ui-shadow-raise: 0 1px 2px rgb(0 0 0 / 0.4);
+  --ui-sidebar-bg: #0e0e17;
+
+  --ui-attained: #2dd4bf;
+  --ui-attained-soft: #0c2724;
+  --ui-gap: #fb7185;
+  --ui-gap-soft: #2c1219;
+  --ui-partial: #fbbf24;
+  --ui-partial-soft: #2a2010;
+  --ui-descriptive: #a5b4fc;
+  --ui-descriptive-soft: #1c1c3a;
+  --ui-formative: #7dd3fc;
+  --ui-formative-soft: #0c2230;
+  --ui-not-graded: #8a8a9c;
+  --ui-not-graded-soft: #1a1a26;
+
+  --ui-heat-0: #4a1a26;
+  --ui-heat-1: #4a3216;
+  --ui-heat-2: #3d3a1a;
+  --ui-heat-3: #134239;
+  --ui-heat-4: #17604f;
+  --ui-heat-text: #f5f5f8;
+
+  --ui-chart-1: #818cf8;
+  --ui-chart-2: #2dd4bf;
+  --ui-chart-3: #fbbf24;
+  --ui-chart-4: #f472b6;
+  --ui-chart-5: #38bdf8;
+  --ui-chart-grid: #262636;
+  --ui-chart-axis: #8a8a9c;
+}

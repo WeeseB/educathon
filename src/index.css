@@ -1,38 +1,159 @@
 @import "tailwindcss";
-@custom-variant dark (&:where(.dark, .dark *));
+@import "./design/tokens.css";
 @import "katex/dist/katex.min.css";
 
-@layer base {
-  :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
-  }
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
+/*
+ * Token-backed utilities (HorizonX kit mapping + ConceptLens academic semantics):
+ * bg-page, bg-surface, bg-subtle, border-line, text-ink, text-muted, text-faint, bg-accent,
+ * text-attained, bg-gap-soft, bg-heat-3, rounded-card, shadow-float, ...
+ */
+@theme inline {
+  --font-sans: var(--ui-font);
+  --font-display: var(--ui-font);
+  --font-mono: var(--ui-font-mono);
+
+  --color-page: var(--ui-page);
+  --color-surface: var(--ui-surface);
+  --color-subtle: var(--ui-subtle);
+  --color-hover: var(--ui-hover);
+  --color-active: var(--ui-active);
+  --color-line: var(--ui-border);
+  --color-line-strong: var(--ui-border-strong);
+  --color-input: var(--ui-border-input);
+  --color-ink: var(--ui-text);
+  --color-muted: var(--ui-text-muted);
+  --color-faint: var(--ui-text-subtle);
+  --color-accent: var(--ui-accent);
+  --color-accent-hover: var(--ui-accent-hover);
+  --color-accent-fg: var(--ui-accent-fg);
+  --color-accent-soft: var(--ui-accent-soft);
+  --color-accent-text: var(--ui-accent-text);
+  --color-brand-ink: var(--ui-brand-ink);
+  --color-brand-teal: var(--ui-teal);
+  --color-focus: var(--ui-focus);
+  --color-danger: var(--ui-danger);
+  --color-danger-soft: var(--ui-danger-soft);
+  --color-danger-fg: var(--ui-danger-fg);
+  --color-success: var(--ui-success);
+  --color-success-soft: var(--ui-success-soft);
+  --color-warning: var(--ui-warning);
+  --color-warning-soft: var(--ui-warning-soft);
+  --color-info: var(--ui-info);
+  --color-info-soft: var(--ui-info-soft);
+  --color-code: var(--ui-code-bg);
+  --color-scrim: var(--ui-scrim);
+  --color-sidebar: var(--ui-sidebar-bg);
+
+  --color-attained: var(--ui-attained);
+  --color-attained-soft: var(--ui-attained-soft);
+  --color-gap: var(--ui-gap);
+  --color-gap-soft: var(--ui-gap-soft);
+  --color-partial: var(--ui-partial);
+  --color-partial-soft: var(--ui-partial-soft);
+  --color-descriptive: var(--ui-descriptive);
+  --color-descriptive-soft: var(--ui-descriptive-soft);
+  --color-formative: var(--ui-formative);
+  --color-formative-soft: var(--ui-formative-soft);
+  --color-not-graded: var(--ui-not-graded);
+  --color-not-graded-soft: var(--ui-not-graded-soft);
+  --color-heat-0: var(--ui-heat-0);
+  --color-heat-1: var(--ui-heat-1);
+  --color-heat-2: var(--ui-heat-2);
+  --color-heat-3: var(--ui-heat-3);
+  --color-heat-4: var(--ui-heat-4);
+  --color-heat-text: var(--ui-heat-text);
+
+  --radius-control: var(--ui-radius-control);
+  --radius-card: var(--ui-radius-card);
+  --shadow-float: var(--ui-shadow-float);
+  --shadow-raise: var(--ui-shadow-raise);
+  --ease-ui-out: var(--ui-ease-out);
+  --ease-ui-in: var(--ui-ease-in);
+  --text-caption: 13px;
+  --text-caption--line-height: 18px;
+  --text-overline: 11px;
+  --text-overline--line-height: 16px;
+}
+
+/*
+ * Palette harmonisation. Legacy screens use Tailwind's slate / indigo / emerald families directly;
+ * re-tuning them here makes every not-yet-migrated screen share the design system's neutrals and
+ * brand indigo. New code uses the semantic classes above instead.
+ */
+@theme {
+  --color-slate-50: #f7f7f9;
+  --color-slate-100: #f0f0f4;
+  --color-slate-200: #e4e4e9;
+  --color-slate-300: #d0d0d9;
+  --color-slate-400: #9c9cab;
+  --color-slate-500: #6e6e7a;
+  --color-slate-600: #4f4f5c;
+  --color-slate-700: #33334a;
+  --color-slate-800: #1e1e2b;
+  --color-slate-900: #12121c;
+  --color-slate-950: #0a0a12;
+
+  --color-indigo-50: #eef0ff;
+  --color-indigo-100: #e0e3ff;
+  --color-indigo-200: #c7cbfe;
+  --color-indigo-300: #a5acfc;
+  --color-indigo-400: #818cf8;
+  --color-indigo-500: #6366f1;
+  --color-indigo-600: #4338ca;
+  --color-indigo-700: #3730a3;
+  --color-indigo-800: #2e2a85;
+  --color-indigo-900: #1e1b4b;
+  --color-indigo-950: #15123a;
+
+  --color-emerald-50: #effaf8;
+  --color-emerald-100: #d5f2ec;
+  --color-emerald-200: #a9e0d4;
+  --color-emerald-300: #6fcab8;
+  --color-emerald-400: #2dd4bf;
+  --color-emerald-500: #14b8a6;
+  --color-emerald-600: #0d9488;
+  --color-emerald-700: #0f766e;
+  --color-emerald-800: #115e59;
+  --color-emerald-900: #134e4a;
+  --color-emerald-950: #042f2e;
+}
+
+@layer base {
   html {
-    font-family: var(--font-sans);
+    background: var(--ui-page);
+    color: var(--ui-text);
+    font-family: var(--ui-font);
+    font-feature-settings: "cv11", "ss01";
     scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   body {
-    background-color: #F8FAFC;
-    color: #0F172A;
+    background: var(--ui-page);
+    color: var(--ui-text);
     margin: 0;
-  }
-
-  .dark body,
-  html.dark body {
-    background-color: #0B1120;
-    color: #F1F5F9;
+    min-height: 100dvh;
   }
 
   h1, h2, h3, h4, .font-display {
-    font-family: var(--font-display);
+    font-family: var(--ui-font);
+    letter-spacing: -0.012em;
   }
 
   code, pre, .font-mono {
-    font-family: var(--font-mono);
+    font-family: var(--ui-font-mono);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in oklab, var(--ui-accent) 22%, transparent);
   }
 }
 
@@ -42,6 +163,65 @@
 
 .text-balance {
   text-wrap: balance;
+}
+
+/* Floating layers (menus, popovers, dialogs) animate with Base UI's starting/ending styles. */
+@utility float-motion {
+  transition-property: opacity, transform;
+  transition-duration: var(--ui-dur-enter);
+  transition-timing-function: var(--ui-ease-out);
+  transform-origin: var(--transform-origin, center);
+  &[data-starting-style] {
+    opacity: 0;
+    transform: translateY(var(--float-y, 4px)) scale(0.98);
+  }
+  &[data-ending-style] {
+    opacity: 0;
+    transform: scale(0.98);
+    transition-duration: var(--ui-dur-exit);
+    transition-timing-function: var(--ui-ease-in);
+  }
+}
+
+[data-side] {
+  --float-y: -4px;
+}
+[data-side="top"] {
+  --float-y: 4px;
+}
+
+@utility sheet-motion {
+  transition-property: opacity, transform;
+  transition-duration: var(--ui-dur-slow);
+  transition-timing-function: var(--ui-ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    transform: translateX(-100%);
+  }
+  &[data-sheet-side="right"][data-starting-style],
+  &[data-sheet-side="right"][data-ending-style] {
+    transform: translateX(100%);
+  }
+  &[data-ending-style] {
+    transition-duration: var(--ui-dur-exit);
+    transition-timing-function: var(--ui-ease-in);
+  }
+}
+
+@utility fade-motion {
+  transition-property: opacity;
+  transition-duration: var(--ui-dur-enter);
+  transition-timing-function: var(--ui-ease-out);
+  &[data-starting-style],
+  &[data-ending-style] {
+    opacity: 0;
+  }
+}
+
+/* Thin, theme-aware scrollbars for data surfaces. */
+.scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-border-strong) transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -61,16 +241,30 @@
   overflow-y: hidden;
 }
 
+/* Print: academic report output. */
+@page {
+  size: A4;
+  margin: 16mm 14mm;
+}
+
 @media print {
   .no-print {
     display: none !important;
   }
+  html,
   body {
     background: #ffffff !important;
-    color: #0f172a !important;
+    color: #16161d !important;
   }
   .print-break-inside-avoid {
     break-inside: avoid;
   }
+  .print-page-break {
+    break-before: page;
+  }
+  .print-shell-reset {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
 }
-

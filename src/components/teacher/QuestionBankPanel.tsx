@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Plus, Search, ChevronDown, ChevronUp } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, Library, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 import { MathText } from '../MathText';
 import type { ClassroomSession, DiagnosticQuestion } from '../../types/domain';
+import { EmptyState, PageHeader, SelectField, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Input } from '../../design/ui/Input';
+import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../design/ui/Menu';
+import { useT } from '../../i18n/t';
 
 interface QuestionBankPanelProps {
   questions: DiagnosticQuestion[];
@@ -11,6 +17,16 @@ interface QuestionBankPanelProps {
   onDuplicateQuestion: (question: DiagnosticQuestion) => Promise<void>;
 }
 
+type FacetKey = 'subject' | 'sourceType' | 'difficulty' | 'educationalLevel';
+type SortKey = 'topic' | 'subject' | 'difficulty';
+
+const SOURCE_LABEL: Record<string, string> = {
+  builtin: 'Pre-validated Built-in',
+  teacher: 'Teacher Authored',
+  ai_generated: 'AI Draft (Approved)',
+};
+
+/** Question bank with faceted filtering (HorizonX data-table/filter-bar pattern). */
 export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
   questions,
   activeSession,
@@ -18,22 +34,41 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
   onAddToSession,
   onDuplicateQuestion,
 }) => {
+  const t = useT();
   const [search, setSearch] = useState('');
-  const [subjectFilter, setSubjectFilter] = useState('ALL');
-  const [sourceFilter, setSourceFilter] = useState('ALL');
+  const [facets, setFacets] = useState<Record<FacetKey, string[]>>({
+    subject: [],
+    sourceType: [],
+    difficulty: [],
+    educationalLevel: [],
+  });
+  const [sort, setSort] = useState<SortKey>('topic');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
 
-  const subjects = useMemo(
-    () => Array.from(new Set(questions.map((q) => q.subject))).sort(),
-    [questions]
-  );
+  const options = useMemo(() => {
+    const collect = (key: FacetKey) => {
+      const counts = new Map<string, number>();
+      questions.forEach((q) => {
+        const v = String(q[key] ?? '');
+        if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
+      });
+      return [...counts.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    };
+    return {
+      subject: collect('subject'),
+      sourceType: collect('sourceType'),
+      difficulty: collect('difficulty'),
+      educationalLevel: collect('educationalLevel'),
+    };
+  }, [questions]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return questions.filter((q) => {
-      if (subjectFilter !== 'ALL' && q.subject !== subjectFilter) return false;
-      if (sourceFilter !== 'ALL' && q.sourceType !== sourceFilter) return false;
+    const list = questions.filter((q) => {
+      for (const key of Object.keys(facets) as FacetKey[]) {
+        if (facets[key].length && !facets[key].includes(String(q[key] ?? ''))) return false;
+      }
       if (!query) return true;
       return (
         q.text.toLowerCase().includes(query) ||
@@ -42,7 +77,28 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
         q.targetedMisconceptionIds.some((id) => id.toLowerCase().includes(query))
       );
     });
-  }, [questions, search, subjectFilter, sourceFilter]);
+    return [...list].sort((a, b) => String(a[sort] ?? '').localeCompare(String(b[sort] ?? '')));
+  }, [questions, search, facets, sort]);
+
+  const toggleFacet = (key: FacetKey, value: string) =>
+    setFacets((prev) => ({
+      ...prev,
+      [key]: prev[key].includes(value) ? prev[key].filter((v) => v !== value) : [...prev[key], value],
+    }));
+
+  const activeChips = (Object.keys(facets) as FacetKey[]).flatMap((key) => facets[key].map((value) => ({ key, value })));
+  const clearAll = () => {
+    setFacets({ subject: [], sourceType: [], difficulty: [], educationalLevel: [] });
+    setSearch('');
+  };
+
+  const facetLabel: Record<FacetKey, string> = {
+    subject: t('Subject'),
+    sourceType: t('Source'),
+    difficulty: t('Difficulty'),
+    educationalLevel: t('Level'),
+  };
+  const valueLabel = (key: FacetKey, value: string) => (key === 'sourceType' ? t(SOURCE_LABEL[value] ?? value) : value);
 
   const handleAdd = async (q: DiagnosticQuestion) => {
     setAddingId(q.id);
@@ -55,174 +111,204 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-              Reusable Question Bank
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              {questions.length} diagnostic question{questions.length === 1 ? '' : 's'} with explicit
-              misconception mappings ready for classroom reuse.
-            </p>
-          </div>
-          {activeSession && (
-            <span className="text-xs font-medium text-indigo-700 dark:text-indigo-400">
-              Target session: {activeSession.title} ({activeSession.code})
-            </span>
-          )}
-        </div>
+      <PageHeader
+        eyebrow={t('Live Quiz Studio')}
+        title={t('Reusable Question Bank')}
+        description={t('{n} diagnostic questions with explicit misconception mappings, ready for classroom reuse.', { n: questions.length })}
+        meta={
+          activeSession && (
+            <Badge tone="formative">
+              {t('Target session')}: {activeSession.title} · {activeSession.code}
+            </Badge>
+          )
+        }
+      />
 
-        <div className="mt-5 grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-6 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
+      {/* Filter bar */}
+      <div className="space-y-3 rounded-card border border-line bg-surface p-3 shadow-raise">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-faint" aria-hidden />
+            <Input
+              type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by question text, topic, objective, or misconception ID..."
-              className="w-full pl-9 pr-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+              placeholder={t('Search by question text, topic, objective, or misconception ID...')}
+              aria-label={t('Search questions')}
+              className="pl-9"
             />
           </div>
-          <div className="md:col-span-3">
-            <select
-              value={subjectFilter}
-              onChange={(e) => setSubjectFilter(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">All subjects</option>
-              {subjects.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="md:col-span-3">
-            <select
-              value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            >
-              <option value="ALL">All sources</option>
-              <option value="builtin">Pre-validated Built-in</option>
-              <option value="teacher">Teacher Authored</option>
-              <option value="ai_generated">AI Draft (Approved)</option>
-            </select>
+          <div className="flex flex-wrap items-center gap-2">
+            {(Object.keys(options) as FacetKey[]).map((key) =>
+              options[key].length > 1 ? (
+                <MenuRoot key={key}>
+                  <MenuTrigger
+                    render={
+                      <Button variant={facets[key].length ? 'secondary' : 'outline'} size="sm" className={cn(facets[key].length > 0 && 'text-accent-text')} />
+                    }
+                  >
+                    {facetLabel[key]}
+                    {facets[key].length > 0 && (
+                      <span className="rounded-full bg-accent px-1.5 text-[11px] leading-4 text-accent-fg tabular-nums">{facets[key].length}</span>
+                    )}
+                    <ChevronDown className="size-3.5 opacity-60" aria-hidden />
+                  </MenuTrigger>
+                  <MenuContent aria-label={facetLabel[key]} className="max-h-72 overflow-y-auto">
+                    {options[key].map(([value, count]) => {
+                      const on = facets[key].includes(value);
+                      return (
+                        <MenuItem key={value} closeOnClick={false} onClick={() => toggleFacet(key, value)}>
+                          <span
+                            className={cn(
+                              'flex size-4 items-center justify-center rounded-[4px] border',
+                              on ? 'border-accent bg-accent text-accent-fg' : 'border-input',
+                            )}
+                            aria-hidden
+                          >
+                            {on && <Check className="size-3" />}
+                          </span>
+                          <span className="flex-1 capitalize">{valueLabel(key, value)}</span>
+                          <span className="text-xs text-faint tabular-nums">{count}</span>
+                        </MenuItem>
+                      );
+                    })}
+                  </MenuContent>
+                </MenuRoot>
+              ) : null,
+            )}
+            <span className="mx-1 hidden h-6 w-px bg-line lg:block" aria-hidden />
+            <label className="flex items-center gap-2">
+              <SlidersHorizontal className="size-4 text-faint" aria-hidden />
+              <span className="sr-only">{t('Sort by')}</span>
+              <SelectField value={sort} onChange={(e) => setSort(e.target.value as SortKey)} className="h-8 text-[13px]">
+                <option value="topic">{t('Sort: Topic')}</option>
+                <option value="subject">{t('Sort: Subject')}</option>
+                <option value="difficulty">{t('Sort: Difficulty')}</option>
+              </SelectField>
+            </label>
           </div>
         </div>
+
+        {(activeChips.length > 0 || search) && (
+          <div className="flex flex-wrap items-center gap-1.5 border-t border-line pt-3">
+            <span className="mr-1 text-xs text-faint">{t('{n} of {total} questions', { n: filtered.length, total: questions.length })}</span>
+            {activeChips.map(({ key, value }) => (
+              <button
+                key={`${key}:${value}`}
+                type="button"
+                onClick={() => toggleFacet(key, value)}
+                className="inline-flex h-6 items-center gap-1 rounded-full bg-accent-soft pr-1.5 pl-2.5 text-xs font-medium text-accent-text hover:brightness-95"
+                aria-label={t('Remove filter {f}', { f: `${facetLabel[key]}: ${valueLabel(key, value)}` })}
+              >
+                <span className="text-accent-text/70">{facetLabel[key]}:</span>
+                <span className="capitalize">{valueLabel(key, value)}</span>
+                <X className="size-3" aria-hidden />
+              </button>
+            ))}
+            <Button variant="ghost" size="sm" onClick={clearAll} className="h-6 px-2 text-xs">
+              {t('Clear all')}
+            </Button>
+          </div>
+        )}
       </div>
 
       {filtered.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500 dark:text-slate-400">
-          No diagnostic questions match your current filters.
-        </div>
+        <EmptyState
+          icon={<Library />}
+          title={t('No diagnostic questions match your current filters.')}
+          action={
+            <Button variant="outline" size="sm" onClick={clearAll}>
+              {t('Clear all')}
+            </Button>
+          }
+        />
       ) : (
-        <div className="space-y-3">
+        <ul className="m-0 list-none space-y-3 p-0">
           {filtered.map((q) => {
             const isExpanded = expandedId === q.id;
             const inSession = activeSessionQuestionIds.includes(q.id);
             return (
-              <div
-                key={q.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5"
-              >
-                <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-semibold text-indigo-700 dark:text-indigo-400">
-                        {q.subject}
-                      </span>
-                      <span>·</span>
-                      <span>{q.topic}</span>
-                      <span>·</span>
-                      <span>{q.educationalLevel}</span>
-                      <span>·</span>
-                      <span>{q.difficulty}</span>
-                      <span>·</span>
-                      <span className="capitalize">{q.sourceType.replace('_', ' ')}</span>
+              <li key={q.id} className="overflow-hidden rounded-card border border-line bg-surface shadow-raise">
+                <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge tone="accent">{q.subject}</Badge>
+                      <Badge tone="neutral">{q.topic}</Badge>
+                      <Badge tone="neutral" className="capitalize">
+                        {q.difficulty}
+                      </Badge>
+                      <Badge tone="neutral">{q.educationalLevel}</Badge>
+                      <Badge tone={q.sourceType === 'ai_generated' ? 'formative' : q.sourceType === 'teacher' ? 'descriptive' : 'attained'}>
+                        {valueLabel('sourceType', q.sourceType)}
+                      </Badge>
                     </div>
-                    <div className="text-base font-medium text-slate-900 dark:text-slate-100">
+                    <div className="text-[15px] leading-6 font-medium text-ink">
                       <MathText text={q.text} />
                     </div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Objective: {q.learningObjective}
+                    <p className="m-0 text-[13px] text-muted">
+                      <span className="text-faint">{t('Objective')}:</span> {q.learningObjective}
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedId(isExpanded ? null : q.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                    >
-                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>{isExpanded ? 'Hide Mapping' : 'Inspect Options'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => void onDuplicateQuestion(q)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>Duplicate</span>
-                    </button>
-
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button variant="ghost" size="sm" onClick={() => setExpandedId(isExpanded ? null : q.id)} aria-expanded={isExpanded}>
+                      {isExpanded ? <ChevronUp aria-hidden /> : <ChevronDown aria-hidden />}
+                      {isExpanded ? t('Hide Mapping') : t('Inspect Options')}
+                    </Button>
+                    <Button variant="outline" size="sm" onClick={() => void onDuplicateQuestion(q)}>
+                      <Copy aria-hidden />
+                      {t('Duplicate')}
+                    </Button>
                     {activeSession && (
-                      <button
-                        type="button"
-                        disabled={inSession || addingId === q.id}
-                        onClick={() => void handleAdd(q)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-45"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{inSession ? 'In Session' : 'Add to Session'}</span>
-                      </button>
+                      <Button variant="primary" size="sm" disabled={inSession || addingId === q.id} onClick={() => void handleAdd(q)}>
+                        {inSession ? <Check aria-hidden /> : <Plus aria-hidden />}
+                        {inSession ? t('In Session') : t('Add to Session')}
+                      </Button>
                     )}
                   </div>
                 </div>
 
                 {isExpanded && (
-                  <div className="mt-4 pt-4 border-t border-slate-200 dark:border-slate-800 space-y-3">
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="space-y-3 border-t border-line bg-subtle/40 px-5 py-4">
+                    <div className="grid gap-2.5 md:grid-cols-2">
                       {q.options.map((opt, idx) => (
                         <div
                           key={opt.id}
-                          className={`p-3 rounded-lg border text-xs space-y-1 ${
-                            opt.isCorrect
-                              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30'
-                          }`}
+                          className={cn(
+                            'space-y-1 rounded-control border p-3 text-[13px]',
+                            opt.isCorrect ? 'border-attained/30 bg-attained-soft' : 'border-line bg-surface',
+                          )}
                         >
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {String.fromCharCode(65 + idx)}. <MathText text={opt.text} />
-                            {opt.isCorrect ? ' · Correct' : ''}
+                          <div className="flex items-start gap-2 font-medium text-ink">
+                            <span
+                              className={cn(
+                                'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold',
+                                opt.isCorrect ? 'bg-attained text-white' : 'bg-subtle text-muted',
+                              )}
+                            >
+                              {String.fromCharCode(65 + idx)}
+                            </span>
+                            <span className="min-w-0">
+                              <MathText text={opt.text} />
+                              {opt.isCorrect && <span className="ml-1 text-attained">· {t('Correct')}</span>}
+                            </span>
                           </div>
-                          {opt.misconceptionId && (
-                            <div className="font-mono text-[11px] text-indigo-700 dark:text-indigo-400">
-                              {opt.misconceptionId}
-                            </div>
-                          )}
-                          {opt.reasoningPathway && (
-                            <p className="text-slate-600 dark:text-slate-400">
-                              {opt.reasoningPathway}
-                            </p>
-                          )}
+                          {opt.misconceptionId && <div className="pl-7 font-mono text-[11px] text-accent-text">{opt.misconceptionId}</div>}
+                          {opt.reasoningPathway && <p className="m-0 pl-7 text-xs leading-5 text-muted">{opt.reasoningPathway}</p>}
                         </div>
                       ))}
                     </div>
                     {q.explanation && (
-                      <div className="text-xs text-slate-600 dark:text-slate-400">
-                        <strong className="text-slate-800 dark:text-slate-200">Explanation:</strong>{' '}
-                        <MathText text={q.explanation} />
+                      <div className="text-[13px] leading-6 text-muted">
+                        <strong className="font-semibold text-ink">{t('Explanation')}:</strong> <MathText text={q.explanation} />
                       </div>
                     )}
                   </div>
                 )}
-              </div>
+              </li>
             );
           })}
-        </div>
+        </ul>
       )}
     </div>
   );

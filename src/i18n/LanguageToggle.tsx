@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useApp } from '../context/AppContext';
 import { FR_DICTIONARY } from './frDictionary';
 
@@ -67,8 +68,12 @@ function translateTree(root: Node, toFr: boolean) {
   }
 }
 
-export function LanguageToggle() {
-  const { locale, setLocale } = useApp();
+/**
+ * Legacy DOM-level FR layer. Screens not yet migrated to t() still translate through it; strings
+ * rendered by t() are already French and are left alone (they no longer match English keys).
+ */
+export function DomTranslator() {
+  const { locale } = useApp();
   const isFr = locale === 'fr';
 
   useEffect(() => {
@@ -85,9 +90,21 @@ export function LanguageToggle() {
     return () => observer.disconnect();
   }, [isFr]);
 
+  return null;
+}
+
+/** Routes whose screens carry their own language menu in the top bar. */
+const SHELL_ROUTES = ['/professor', '/student', '/live-studio', '/'];
+
+/** Floating EN/FR pill for the full-screen live-quiz pages (join, classroom, projector). */
+export function LanguageToggle() {
+  const { locale, setLocale } = useApp();
+  const { pathname } = useLocation();
+  if (SHELL_ROUTES.some((r) => (r === '/' ? pathname === '/' : pathname.startsWith(r)))) return null;
+
   return (
     <div
-      className="fixed bottom-4 right-4 z-[100] flex items-center gap-1 rounded-full border border-slate-200 bg-white/95 p-1 text-xs font-semibold shadow-lg dark:border-slate-700 dark:bg-slate-900/95"
+      className="no-print fixed right-4 bottom-4 z-[40] flex items-center gap-0.5 rounded-full border border-line bg-surface/95 p-1 text-xs font-semibold shadow-float backdrop-blur"
       role="group"
       aria-label="Language"
     >
@@ -98,9 +115,7 @@ export function LanguageToggle() {
           onClick={() => setLocale(loc)}
           aria-pressed={locale === loc}
           className={`rounded-full px-3 py-1 transition-colors ${
-            locale === loc
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+            locale === loc ? 'bg-accent text-accent-fg' : 'text-muted hover:bg-hover hover:text-ink'
           }`}
         >
           {loc.toUpperCase()}

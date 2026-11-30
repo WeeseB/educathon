@@ -1,11 +1,16 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowRight, QrCode, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Compass, Loader2, QrCode, ShieldCheck } from 'lucide-react';
 import { TopNav } from '../components/TopNav';
+import { useT } from '../i18n/t';
+import { Badge } from '../design/ui/Badge';
+import { FIELD } from '../design/ui/Input';
+import { cn } from '../design/components';
 
 export const StudentJoinPage: React.FC = () => {
   const { code: urlCode } = useParams<{ code?: string }>();
   const navigate = useNavigate();
+  const t = useT();
 
   const [code, setCode] = useState((urlCode || '').toUpperCase());
   const [displayName, setDisplayName] = useState('');
@@ -93,117 +98,118 @@ export const StudentJoinPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+    <div className="flex min-h-screen flex-col bg-page text-ink">
       <TopNav />
 
-      <main className="flex-1 flex items-center justify-center px-4 py-10 sm:py-16">
-        <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8">
-          <div className="mb-6">
-            <div className="inline-flex items-center gap-2 text-xs font-medium text-indigo-700 dark:text-indigo-400 mb-2">
-              <QrCode className="w-4 h-4" aria-hidden="true" />
-              <span>Classroom Participation</span>
+      <main className="flex flex-1 items-start justify-center px-4 py-8 sm:items-center sm:py-16">
+        <div className="w-full max-w-md space-y-4">
+          <div className="rounded-card border border-line bg-surface p-5 shadow-raise sm:p-8">
+            <div className="mb-6 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex size-11 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
+                  <QrCode className="size-5" aria-hidden="true" />
+                </span>
+                <Badge tone="formative">{t('Classroom Participation')}</Badge>
+              </div>
+              <h1 className="m-0 text-2xl font-semibold tracking-tight text-ink">{t('Join a Classroom')}</h1>
+              <p className="m-0 text-sm leading-6 text-muted">
+                {t("Enter the classroom code from your teacher's screen. No account or email address is required.")}
+              </p>
             </div>
-            <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-white">
-              Join a Classroom
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5">
-              Enter the classroom code from your teacher&apos;s screen. No account or email address
-              is required.
-            </p>
-          </div>
 
-          <form onSubmit={handleJoin} className="space-y-5" noValidate>
-            <div>
-              <label
-                htmlFor="session-code-input"
-                className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
-              >
-                Classroom code
-              </label>
-              <input
-                id="session-code-input"
-                type="text"
-                inputMode="text"
-                autoComplete="off"
-                autoCapitalize="characters"
-                maxLength={12}
-                placeholder="e.g. DEMO26"
-                value={code}
-                onChange={(e) => {
-                  setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
-                  if (error) setError(null);
-                }}
-                className="w-full px-4 py-3 text-lg font-mono tracking-widest uppercase bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
-              />
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Want to test joining right away?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCode('DEMO26');
-                    setError(null);
+            <form onSubmit={handleJoin} className="space-y-5" noValidate>
+              <div>
+                <label htmlFor="session-code-input" className="mb-1.5 block text-sm font-medium text-ink">
+                  {t('Classroom code')}
+                </label>
+                <input
+                  id="session-code-input"
+                  type="text"
+                  inputMode="text"
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  maxLength={12}
+                  placeholder={t('e.g. DEMO26')}
+                  value={code}
+                  onChange={(e) => {
+                    setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                    if (error) setError(null);
                   }}
-                  className="font-mono font-medium text-indigo-700 dark:text-indigo-400 hover:underline"
+                  aria-invalid={error ? true : undefined}
+                  aria-describedby={error ? 'join-error' : undefined}
+                  className={cn(
+                    FIELD,
+                    'h-16 px-4 text-center font-mono text-2xl font-semibold tracking-[0.35em] uppercase placeholder:font-sans placeholder:text-base placeholder:font-normal placeholder:tracking-normal placeholder:normal-case',
+                    error && 'ring-2 ring-gap/40',
+                  )}
+                />
+                <div className="mt-2 flex items-center justify-between gap-3 text-xs text-faint">
+                  <span>{t('Want to test joining right away?')}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCode('DEMO26');
+                      setError(null);
+                    }}
+                    className="inline-flex min-h-9 items-center rounded-control px-2 font-mono font-semibold text-accent-text hover:bg-accent-soft"
+                  >
+                    {t('Use DEMO26')}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="student-name-input" className="mb-1.5 block text-sm font-medium text-ink">
+                  {t('Display name')} <span className="font-normal text-faint">{t('(optional)')}</span>
+                </label>
+                <input
+                  id="student-name-input"
+                  type="text"
+                  maxLength={40}
+                  placeholder={t('Your first name or leave blank for an alias')}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  className={cn(FIELD, 'h-12 px-4 text-base')}
+                />
+              </div>
+
+              {error && (
+                <div
+                  id="join-error"
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-control border border-gap/20 bg-gap-soft p-3.5 text-sm text-ink"
                 >
-                  Use DEMO26
-                </button>
-              </div>
-            </div>
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-gap" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            <div>
-              <label
-                htmlFor="student-name-input"
-                className="block text-sm font-medium text-slate-800 dark:text-slate-200 mb-1.5"
+              <button
+                type="submit"
+                disabled={submitting}
+                className="inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-control bg-accent px-5 py-3 text-base font-semibold text-accent-fg transition-colors hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus disabled:opacity-60"
               >
-                Display name <span className="text-slate-400 font-normal">(optional)</span>
-              </label>
-              <input
-                id="student-name-input"
-                type="text"
-                maxLength={40}
-                placeholder="Your first name or leave blank for an alias"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                className="w-full px-4 py-3 text-base bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
-              />
+                {submitting && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+                {submitting ? t('Joining Classroom...') : t('Join Classroom')}
+                {!submitting && <ArrowRight className="size-4" aria-hidden="true" />}
+              </button>
+            </form>
+
+            <div className="mt-6 flex items-start gap-2.5 border-t border-line pt-5 text-xs text-muted">
+              <ShieldCheck className="mt-0.5 size-4 shrink-0 text-attained" aria-hidden="true" />
+              <p className="m-0 leading-relaxed">
+                {t('Privacy notice: ConceptLens stores only your display name or alias, a temporary session identifier, and your responses for this session. Individual answers are never publicly ranked.')}
+              </p>
             </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="p-3.5 text-sm text-amber-900 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg"
-              >
-                {error}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-base font-semibold text-white bg-indigo-700 hover:bg-indigo-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-lg transition-colors disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
-            >
-              {submitting ? 'Joining Classroom...' : 'Join Classroom'}
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </form>
-
-          <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-            <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" aria-hidden="true" />
-            <p className="leading-relaxed">
-              Privacy notice: ConceptLens stores only your display name or alias, a temporary
-              session identifier, and your responses for this session. Individual answers are never
-              publicly ranked.
-            </p>
           </div>
 
-          <div className="mt-4 text-center">
-            <Link
-              to="/careers"
-              className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-            >
-              Looking for Career Orientation instead? Explore Your Future →
-            </Link>
-          </div>
+          <Link
+            to="/careers"
+            className="flex min-h-12 items-center justify-center gap-2 rounded-card border border-line bg-surface px-4 text-sm font-medium text-attained transition-colors hover:bg-hover"
+          >
+            <Compass className="size-4" aria-hidden="true" />
+            {t('Looking for Career Orientation instead? Explore Your Future →')}
+          </Link>
         </div>
       </main>
     </div>

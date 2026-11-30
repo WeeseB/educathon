@@ -2,11 +2,20 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  PenLine,
   Plus,
   Sparkles,
   Trash2,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { MathText } from '../MathText';
+import { Callout, Overline, PageHeader, SectionCard, SelectField, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Input, Textarea } from '../../design/ui/Input';
+import { Tabs } from '../../design/ui/Tabs';
+import { useT } from '../../i18n/t';
 import type {
   AnswerOption,
   ClassroomSession,
@@ -92,7 +101,11 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
   getAuthHeaders,
   onSaveQuestion,
 }) => {
+  const t = useT();
   const [mode, setMode] = useState<'manual' | 'ai_assessment'>('manual');
+  // Presentational review state for AI drafts: which cards are open for editing / set aside.
+  const [editingDraftIds, setEditingDraftIds] = useState<Record<string, boolean>>({});
+  const [rejectedDraftIds, setRejectedDraftIds] = useState<Record<string, boolean>>({});
 
   // --- Method A: Manual Creation State ---
   const [subject, setSubject] = useState(activeSession?.subject || 'Mathematics');
@@ -388,619 +401,575 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
     }
   };
 
+  const questionTypeOptions = (
+    <>
+      <option value="misconception_focused">{t('Misconception-focused')}</option>
+      <option value="conceptual">{t('Conceptual')}</option>
+      <option value="computational">{t('Computational')}</option>
+      <option value="application">{t('Application')}</option>
+      <option value="mixed">{t('Mixed')}</option>
+    </>
+  );
+  const difficultyOptions = (
+    <>
+      <option value="introductory">{t('Introductory')}</option>
+      <option value="intermediate">{t('Intermediate')}</option>
+      <option value="challenging">{t('Challenging')}</option>
+    </>
+  );
+  const visibleDrafts = draftQuestions.filter((d) => !rejectedDraftIds[d.id]);
+  const rejectedCount = draftQuestions.length - visibleDrafts.length;
+
   return (
     <div className="space-y-6">
-      {/* Mode Switcher */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-              Create Diagnostic Assessment
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Build misconception-aware questions manually with optional AI distractors, or generate
-              teacher-reviewed drafts from your chapter material.
-            </p>
-          </div>
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-800 shrink-0">
-            <button
-              type="button"
-              onClick={() => setMode('manual')}
-              className={`px-3.5 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                mode === 'manual'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              Manual + AI Distractors
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('ai_assessment')}
-              className={`px-3.5 py-1.5 text-sm font-medium rounded-md transition-colors ${
-                mode === 'ai_assessment'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              AI Assessment Generator
-            </button>
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow={t('Diagnostic authoring')}
+        title={t('Create Diagnostic Assessment')}
+        description={t('Build misconception-aware questions manually with optional AI distractors, or generate teacher-reviewed drafts from your chapter material.')}
+        meta={activeSession ? <Badge tone="accent">{t('Active session {code}', { code: activeSession.code })}</Badge> : undefined}
+      />
+
+      <Tabs
+        variant="segmented"
+        label={t('Authoring mode')}
+        value={mode}
+        onChange={setMode}
+        items={[
+          { value: 'manual', label: t('Manual + AI Distractors'), icon: <PenLine /> },
+          { value: 'ai_assessment', label: t('AI Assessment Generator'), icon: <Sparkles /> },
+        ]}
+        className="w-fit"
+      />
 
       {/* METHOD A: MANUAL CREATION */}
       {mode === 'manual' && (
-        <form
-          onSubmit={(e) => void handleSaveManualQuestion(e)}
-          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6"
-        >
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Subject
-              </label>
-              <input
-                list="subject-suggestions"
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+        <form onSubmit={(e) => void handleSaveManualQuestion(e)} className="space-y-6">
+          <SectionCard title={t('Question context')} description={t('Where this question sits in your course.')}>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <Field label={t('Subject')}>
+                <Input
+                  list="subject-suggestions"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  required
+                />
+                <datalist id="subject-suggestions">
+                  {SUBJECT_SUGGESTIONS.map((s) => (
+                    <option key={s} value={s} />
+                  ))}
+                </datalist>
+              </Field>
+              <Field label={t('Topic / Chapter')}>
+                <Input value={topic} onChange={(e) => setTopic(e.target.value)} required />
+              </Field>
+              <Field label={t('Educational Level')}>
+                <SelectField
+                  className="w-full"
+                  value={educationalLevel}
+                  onChange={(e) => setEducationalLevel(e.target.value as EducationalLevel)}
+                >
+                  {EDUCATIONAL_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>
+                      {t(lvl)}
+                    </option>
+                  ))}
+                </SelectField>
+              </Field>
+              <Field label={t('Question Type')}>
+                <SelectField
+                  className="w-full"
+                  value={questionType}
+                  onChange={(e) => setQuestionType(e.target.value as QuestionType)}
+                >
+                  {questionTypeOptions}
+                </SelectField>
+              </Field>
+              <Field label={t('Difficulty')}>
+                <SelectField
+                  className="w-full"
+                  value={difficulty}
+                  onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+                >
+                  {difficultyOptions}
+                </SelectField>
+              </Field>
+              <Field label={t('Learning Objective')}>
+                <Input
+                  value={learningObjective}
+                  onChange={(e) => setLearningObjective(e.target.value)}
+                  required
+                  placeholder={t('What concept is being verified?')}
+                />
+              </Field>
+            </div>
+          </SectionCard>
+
+          <SectionCard title={t('Question prompt')}>
+            <Field
+              label={t('Question Prompt')}
+              hint={
+                <>
+                  {t('Supports LaTeX math like')}{' '}
+                  <span className="font-mono">$\\frac&#123;1&#125;&#123;2&#125; + \\frac&#123;1&#125;&#123;3&#125;$</span>
+                </>
+              }
+            >
+              <Textarea
+                rows={3}
                 required
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                value={questionText}
+                onChange={(e) => setQuestionText(e.target.value)}
+                placeholder={t('Example: Evaluate the expression $12 - 3 \\times 2$')}
               />
-              <datalist id="subject-suggestions">
-                {SUBJECT_SUGGESTIONS.map((s) => (
-                  <option key={s} value={s} />
-                ))}
-              </datalist>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Topic / Chapter
-              </label>
-              <input
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                required
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Educational Level
-              </label>
-              <select
-                value={educationalLevel}
-                onChange={(e) => setEducationalLevel(e.target.value as EducationalLevel)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              >
-                {EDUCATIONAL_LEVELS.map((lvl) => (
-                  <option key={lvl} value={lvl}>
-                    {lvl}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-1">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Question Type
-              </label>
-              <select
-                value={questionType}
-                onChange={(e) => setQuestionType(e.target.value as QuestionType)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              >
-                <option value="misconception_focused">Misconception-focused</option>
-                <option value="conceptual">Conceptual</option>
-                <option value="computational">Computational</option>
-                <option value="application">Application</option>
-                <option value="mixed">Mixed</option>
-              </select>
-            </div>
-            <div className="md:col-span-1">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Difficulty
-              </label>
-              <select
-                value={difficulty}
-                onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              >
-                <option value="introductory">Introductory</option>
-                <option value="intermediate">Intermediate</option>
-                <option value="challenging">Challenging</option>
-              </select>
-            </div>
-            <div className="md:col-span-1">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Learning Objective
-              </label>
-              <input
-                value={learningObjective}
-                onChange={(e) => setLearningObjective(e.target.value)}
-                required
-                placeholder="What concept is being verified?"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-              Question Prompt (supports LaTeX math like{' '}
-              <span className="font-mono">$\\frac&#123;1&#125;&#123;2&#125; + \\frac&#123;1&#125;&#123;3&#125;$</span>)
-            </label>
-            <textarea
-              rows={3}
-              required
-              value={questionText}
-              onChange={(e) => setQuestionText(e.target.value)}
-              placeholder="Example: Evaluate the expression $12 - 3 \\times 2$"
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            />
+            </Field>
             {questionText.trim() && (
-              <div className="mt-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-sm text-slate-800 dark:text-slate-200">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 block mb-1">
-                  Student Preview
-                </span>
+              <div className="mt-3 rounded-control border border-line bg-subtle/60 p-3 text-sm text-ink">
+                <Overline className="mb-1">{t('Student Preview')}</Overline>
                 <MathText text={questionText} />
               </div>
             )}
-          </div>
+          </SectionCard>
 
-          {/* Options & Gemini Distractor Helper */}
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Answer Options & Diagnostic Mapping
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Enter the correct answer first, then optionally let Gemini draft misconception-mapped distractors.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
+          <SectionCard
+            title={t('Answer Options & Diagnostic Mapping')}
+            description={t('Enter the correct answer first, then optionally let Gemini draft misconception-mapped distractors.')}
+            actions={
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
                   disabled={manualBusy !== null}
                   onClick={() => void handleGenerateDistractors()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors disabled:opacity-50"
+                  className="text-accent-text"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Sparkles className="size-3.5" aria-hidden />
                   <span>
                     {manualBusy === 'distractors'
-                      ? 'Generating Distractors...'
-                      : 'Generate Diagnostic Distractors with Gemini'}
+                      ? t('Generating Distractors...')
+                      : t('Generate Diagnostic Distractors with Gemini')}
                   </span>
-                </button>
+                </Button>
                 {options.length < 6 && (
-                  <button
-                    type="button"
-                    onClick={handleAddOption}
-                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Add Option</span>
-                  </button>
+                  <Button variant="ghost" size="sm" onClick={handleAddOption}>
+                    <Plus className="size-3.5" aria-hidden />
+                    <span>{t('Add Option')}</span>
+                  </Button>
                 )}
-              </div>
-            </div>
-
+              </>
+            }
+          >
             <div className="space-y-3">
-              {options.map((opt, idx) => (
-                <div
-                  key={opt.id}
-                  className={`p-4 rounded-lg border ${
-                    opt.isCorrect
-                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
-                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-950/40'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="correct-option"
-                        checked={opt.isCorrect}
-                        onChange={() => handleSetCorrect(opt.id)}
-                        className="accent-emerald-600"
-                      />
-                      <span>
-                        Option {String.fromCharCode(65 + idx)}{' '}
-                        {opt.isCorrect ? '· Correct Answer' : '· Distractor'}
-                      </span>
-                    </label>
-                    <div className="flex items-center gap-2">
-                      {!opt.isCorrect && (
-                        <select
-                          value={opt.diagnosticStatus}
-                          onChange={(e) =>
-                            handleOptionChange(opt.id, {
-                              diagnosticStatus: e.target.value as AnswerOption['diagnosticStatus'],
-                            })
-                          }
-                          className="text-xs px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                        >
-                          <option value="diagnostic">Diagnostic misconception</option>
-                          <option value="non_diagnostic">Non-diagnostic distractor</option>
-                        </select>
-                      )}
-                      {options.length > 2 && !opt.isCorrect && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveOption(opt.id)}
-                          aria-label={`Remove option ${String.fromCharCode(65 + idx)}`}
-                          className="p-1 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+              {options.map((opt, idx) => {
+                const letter = String.fromCharCode(65 + idx);
+                return (
+                  <div
+                    key={opt.id}
+                    className={cn(
+                      'rounded-control border p-4',
+                      opt.isCorrect ? 'border-attained/30 bg-attained-soft/60' : 'border-line bg-subtle/40',
+                    )}
+                  >
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-semibold text-ink">
+                        <input
+                          type="radio"
+                          name="correct-option"
+                          checked={opt.isCorrect}
+                          onChange={() => handleSetCorrect(opt.id)}
+                          className="size-4 accent-[var(--ui-attained)]"
+                        />
+                        <span>{t('Option {letter}', { letter })}</span>
+                        <Badge size="sm" tone={opt.isCorrect ? 'attained' : 'neutral'}>
+                          {opt.isCorrect ? t('Correct Answer') : t('Distractor')}
+                        </Badge>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        {!opt.isCorrect && (
+                          <SelectField
+                            aria-label={t('Distractor type for option {letter}', { letter })}
+                            className="h-8 text-[13px]"
+                            value={opt.diagnosticStatus}
+                            onChange={(e) =>
+                              handleOptionChange(opt.id, {
+                                diagnosticStatus: e.target.value as AnswerOption['diagnosticStatus'],
+                              })
+                            }
+                          >
+                            <option value="diagnostic">{t('Diagnostic misconception')}</option>
+                            <option value="non_diagnostic">{t('Non-diagnostic distractor')}</option>
+                          </SelectField>
+                        )}
+                        {options.length > 2 && !opt.isCorrect && (
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            className="hover:text-gap"
+                            onClick={() => handleRemoveOption(opt.id)}
+                            aria-label={t('Remove option {letter}', { letter })}
+                          >
+                            <Trash2 />
+                          </Button>
+                        )}
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    <div>
-                      <input
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                      <Input
+                        aria-label={t('Option {letter} text', { letter })}
                         value={opt.text}
                         onChange={(e) => handleOptionChange(opt.id, { text: e.target.value })}
                         required
-                        placeholder={opt.isCorrect ? 'Correct answer text' : 'Distractor option text'}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                        placeholder={opt.isCorrect ? t('Correct answer text') : t('Distractor option text')}
                       />
-                    </div>
-                    {!opt.isCorrect && opt.diagnosticStatus === 'diagnostic' && (
-                      <div>
-                        <input
+                      {!opt.isCorrect && opt.diagnosticStatus === 'diagnostic' && (
+                        <Input
+                          aria-label={t('Misconception ID')}
+                          className="font-mono text-[13px]"
                           value={opt.misconceptionId ?? ''}
                           onChange={(e) =>
                             handleOptionChange(opt.id, { misconceptionId: e.target.value })
                           }
-                          placeholder="Misconception ID (e.g. MATH.OPS.LEFT_TO_RIGHT)"
-                          className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
+                          placeholder={t('Misconception ID (e.g. MATH.OPS.LEFT_TO_RIGHT)')}
+                        />
+                      )}
+                    </div>
+
+                    {!opt.isCorrect && opt.diagnosticStatus === 'diagnostic' && (
+                      <div className="mt-2.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+                        <Input
+                          aria-label={t('Reasoning pathway')}
+                          className="h-8 text-[13px]"
+                          value={opt.reasoningPathway}
+                          onChange={(e) =>
+                            handleOptionChange(opt.id, { reasoningPathway: e.target.value })
+                          }
+                          placeholder={t('Plausible student reasoning pathway behind this distractor')}
+                        />
+                        <Input
+                          aria-label={t('Suggested follow-up')}
+                          className="h-8 text-[13px]"
+                          value={opt.suggestedIntervention}
+                          onChange={(e) =>
+                            handleOptionChange(opt.id, { suggestedIntervention: e.target.value })
+                          }
+                          placeholder={t('Suggested instructional follow-up')}
                         />
                       </div>
                     )}
                   </div>
-
-                  {!opt.isCorrect && opt.diagnosticStatus === 'diagnostic' && (
-                    <div className="mt-2.5 grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <input
-                        value={opt.reasoningPathway}
-                        onChange={(e) =>
-                          handleOptionChange(opt.id, { reasoningPathway: e.target.value })
-                        }
-                        placeholder="Plausible student reasoning pathway behind this distractor"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                      />
-                      <input
-                        value={opt.suggestedIntervention}
-                        onChange={(e) =>
-                          handleOptionChange(opt.id, { suggestedIntervention: e.target.value })
-                        }
-                        placeholder="Suggested instructional follow-up"
-                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200"
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
-          </div>
+          </SectionCard>
 
-          <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-              Teacher Explanation (shown to students only after Results are released)
-            </label>
-            <textarea
-              rows={2}
-              value={explanation}
-              onChange={(e) => setExplanation(e.target.value)}
-              placeholder="Explain why the correct answer holds and address the key misconception."
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-            />
-          </div>
-
-          {manualError && (
-            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300 flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{manualError}</span>
-            </div>
-          )}
-
-          {manualSuccess && (
-            <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-sm text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              <span>{manualSuccess}</span>
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-4 pt-3 border-t border-slate-200 dark:border-slate-800">
-            {activeSession ? (
-              <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={addToActiveSession}
-                  onChange={(e) => setAddToActiveSession(e.target.checked)}
-                  className="accent-indigo-600 rounded"
+          <SectionCard padded={false}>
+            <div className="space-y-4 p-5">
+              <Field
+                label={t('Teacher Explanation')}
+                hint={t('Shown to students only after Results are released.')}
+              >
+                <Textarea
+                  rows={2}
+                  value={explanation}
+                  onChange={(e) => setExplanation(e.target.value)}
+                  placeholder={t('Explain why the correct answer holds and address the key misconception.')}
                 />
-                <span>Also add directly to active session ({activeSession.code})</span>
-              </label>
-            ) : (
-              <span className="text-xs text-slate-500 dark:text-slate-400">
-                Question will be saved to your reusable Question Bank.
-              </span>
-            )}
+              </Field>
 
-            <button
-              type="submit"
-              disabled={manualBusy !== null}
-              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <CheckCircle2 className="w-4 h-4" />
-              <span>{manualBusy === 'save' ? 'Saving...' : 'Approve & Save Question'}</span>
-            </button>
-          </div>
+              {manualError && (
+                <Callout tone="gap" icon={<AlertCircle />}>
+                  {manualError}
+                </Callout>
+              )}
+              {manualSuccess && (
+                <Callout tone="attained" icon={<CheckCircle2 />}>
+                  {manualSuccess}
+                </Callout>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-3 border-t border-line bg-subtle/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+              {activeSession ? (
+                <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
+                  <input
+                    type="checkbox"
+                    checked={addToActiveSession}
+                    onChange={(e) => setAddToActiveSession(e.target.checked)}
+                    className="size-4 rounded accent-[var(--ui-accent)]"
+                  />
+                  <span>{t('Also add directly to active session ({code})', { code: activeSession.code })}</span>
+                </label>
+              ) : (
+                <span className="text-xs text-muted">{t('Question will be saved to your reusable Question Bank.')}</span>
+              )}
+              <Button type="submit" variant="primary" disabled={manualBusy !== null}>
+                <CheckCircle2 className="size-4" aria-hidden />
+                <span>{manualBusy === 'save' ? t('Saving...') : t('Approve & Save Question')}</span>
+              </Button>
+            </div>
+          </SectionCard>
         </form>
       )}
 
       {/* METHOD B: AI ASSESSMENT GENERATOR */}
       {mode === 'ai_assessment' && (
         <div className="space-y-6">
-          <form
-            onSubmit={(e) => void handleGenerateAssessment(e)}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Subject
-                </label>
-                <input
-                  list="subject-suggestions-ai"
-                  value={aiSubject}
-                  onChange={(e) => setAiSubject(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-                <datalist id="subject-suggestions-ai">
-                  {SUBJECT_SUGGESTIONS.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Topic / Chapter
-                </label>
-                <input
-                  value={aiTopic}
-                  onChange={(e) => setAiTopic(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Educational Level
-                </label>
-                <select
-                  value={aiLevel}
-                  onChange={(e) => setAiLevel(e.target.value as EducationalLevel)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  {EDUCATIONAL_LEVELS.map((lvl) => (
-                    <option key={lvl} value={lvl}>
-                      {lvl}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+          <form onSubmit={(e) => void handleGenerateAssessment(e)}>
+            <SectionCard
+              title={t('Generation brief')}
+              description={t('Tell the generator what to assess. Drafts come back for your review.')}
+              padded={false}
+            >
+              <div className="space-y-4 p-5">
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                  <Field label={t('Subject')}>
+                    <Input
+                      list="subject-suggestions-ai"
+                      value={aiSubject}
+                      onChange={(e) => setAiSubject(e.target.value)}
+                      required
+                    />
+                    <datalist id="subject-suggestions-ai">
+                      {SUBJECT_SUGGESTIONS.map((s) => (
+                        <option key={s} value={s} />
+                      ))}
+                    </datalist>
+                  </Field>
+                  <Field label={t('Topic / Chapter')}>
+                    <Input value={aiTopic} onChange={(e) => setAiTopic(e.target.value)} required />
+                  </Field>
+                  <Field label={t('Educational Level')}>
+                    <SelectField
+                      className="w-full"
+                      value={aiLevel}
+                      onChange={(e) => setAiLevel(e.target.value as EducationalLevel)}
+                    >
+                      {EDUCATIONAL_LEVELS.map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          {t(lvl)}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+                  <Field label={t('Number of Questions (1–5)')}>
+                    <SelectField
+                      className="w-full"
+                      value={aiCount}
+                      onChange={(e) => setAiCount(Number(e.target.value))}
+                    >
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>
+                          {n > 1 ? t('{n} diagnostic questions', { n }) : t('1 diagnostic question')}
+                        </option>
+                      ))}
+                    </SelectField>
+                  </Field>
+                  <Field label={t('Difficulty')}>
+                    <SelectField
+                      className="w-full"
+                      value={aiDifficulty}
+                      onChange={(e) => setAiDifficulty(e.target.value as DifficultyLevel)}
+                    >
+                      {difficultyOptions}
+                    </SelectField>
+                  </Field>
+                  <Field label={t('Question Focus')}>
+                    <SelectField
+                      className="w-full"
+                      value={aiType}
+                      onChange={(e) => setAiType(e.target.value as QuestionType)}
+                    >
+                      {questionTypeOptions}
+                    </SelectField>
+                  </Field>
+                </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Number of Questions (1–5)
-                </label>
-                <select
-                  value={aiCount}
-                  onChange={(e) => setAiCount(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  {[1, 2, 3, 4, 5].map((n) => (
-                    <option key={n} value={n}>
-                      {n} diagnostic question{n > 1 ? 's' : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Difficulty
-                </label>
-                <select
-                  value={aiDifficulty}
-                  onChange={(e) => setAiDifficulty(e.target.value as DifficultyLevel)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="introductory">Introductory</option>
-                  <option value="intermediate">Intermediate</option>
-                  <option value="challenging">Challenging</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Question Focus
-                </label>
-                <select
-                  value={aiType}
-                  onChange={(e) => setAiType(e.target.value as QuestionType)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  <option value="misconception_focused">Misconception-focused</option>
-                  <option value="conceptual">Conceptual</option>
-                  <option value="computational">Computational</option>
-                  <option value="application">Application</option>
-                  <option value="mixed">Mixed</option>
-                </select>
-              </div>
-            </div>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <Field label={t('Learning Objectives')} hint={t('Optional')}>
+                    <Textarea
+                      rows={2}
+                      value={aiObjectives}
+                      onChange={(e) => setAiObjectives(e.target.value)}
+                      placeholder={t('List specific curriculum goals to assess...')}
+                    />
+                  </Field>
+                  <Field label={t('Target Misconceptions or Key Concepts')} hint={t('Optional')}>
+                    <Textarea
+                      rows={2}
+                      value={aiTargetConcepts}
+                      onChange={(e) => setAiTargetConcepts(e.target.value)}
+                      placeholder={t('e.g., Distinguishing velocity from acceleration...')}
+                    />
+                  </Field>
+                </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Learning Objectives (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={aiObjectives}
-                  onChange={(e) => setAiObjectives(e.target.value)}
-                  placeholder="List specific curriculum goals to assess..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                  Target Misconceptions or Key Concepts (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={aiTargetConcepts}
-                  onChange={(e) => setAiTargetConcepts(e.target.value)}
-                  placeholder="e.g., Distinguishing velocity from acceleration..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                />
-              </div>
-            </div>
+                <Field label={t('Pasted Lesson Notes or Teaching Material')} hint={t('Optional')}>
+                  <Textarea
+                    rows={3}
+                    value={aiMaterial}
+                    onChange={(e) => setAiMaterial(e.target.value)}
+                    placeholder={t('Paste excerpt from your lesson notes so generated questions align with your class terminology.')}
+                  />
+                </Field>
 
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
-                Pasted Lesson Notes or Teaching Material (optional)
-              </label>
-              <textarea
-                rows={3}
-                value={aiMaterial}
-                onChange={(e) => setAiMaterial(e.target.value)}
-                placeholder="Paste excerpt from your lesson notes so generated questions align with your class terminology."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-              />
-            </div>
-
-            {aiError && (
-              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300 flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{aiError}</span>
+                {aiError && (
+                  <Callout tone="gap" icon={<AlertCircle />}>
+                    {aiError}
+                  </Callout>
+                )}
               </div>
-            )}
 
-            <div className="flex items-center justify-between gap-4 pt-2">
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                All AI-generated items start as unapproved drafts. Teachers must review and approve
-                every question before students can see it.
-              </p>
-              <button
-                type="submit"
-                disabled={aiLoading}
-                className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50 shrink-0"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>{aiLoading ? 'Generating Drafts...' : 'Generate Draft Assessment'}</span>
-              </button>
-            </div>
+              <div className="flex flex-col gap-3 border-t border-line bg-subtle/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <p className="m-0 max-w-xl text-xs leading-5 text-muted">
+                  {t('All AI-generated items start as unapproved drafts. Teachers must review and approve every question before students can see it.')}
+                </p>
+                <Button type="submit" variant="primary" disabled={aiLoading}>
+                  <Sparkles className="size-4" aria-hidden />
+                  <span>{aiLoading ? t('Generating Drafts...') : t('Generate Draft Assessment')}</span>
+                </Button>
+              </div>
+            </SectionCard>
           </form>
 
           {/* Review & Approve Drafts */}
           {draftQuestions.length > 0 && (
-            <div className="space-y-4">
-              <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                Review AI-Generated Drafts ({draftQuestions.length})
-              </h3>
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="m-0 text-[15px] font-semibold text-ink">
+                  {t('Review AI-Generated Drafts ({n})', { n: draftQuestions.length })}
+                </h3>
+                {rejectedCount > 0 && (
+                  <Button variant="ghost" size="sm" onClick={() => setRejectedDraftIds({})}>
+                    <Undo2 className="size-3.5" aria-hidden />
+                    <span>{t('Restore {n} rejected', { n: rejectedCount })}</span>
+                  </Button>
+                )}
+              </div>
               {draftQuestions.map((draft, idx) => {
+                if (rejectedDraftIds[draft.id]) return null;
                 const isSaved = Boolean(savedDraftIds[draft.id]);
+                const isEditing = Boolean(editingDraftIds[draft.id]) && !isSaved;
                 return (
-                  <div
+                  <article
                     key={draft.id}
-                    className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
+                    className={cn(
+                      'overflow-hidden rounded-card border bg-surface shadow-raise',
+                      isSaved ? 'border-attained/30' : 'border-line',
+                    )}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                        {isSaved ? 'Approved & Saved' : `Draft ${idx + 1} · Pending Teacher Approval`}
-                      </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                    <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="flex size-6 items-center justify-center rounded-[7px] bg-accent-soft text-accent-text">
+                          <Sparkles className="size-3.5" aria-hidden />
+                        </span>
+                        <span className="text-[13px] font-semibold text-ink">{t('Draft {n}', { n: idx + 1 })}</span>
+                        <Badge size="sm" tone={isSaved ? 'attained' : 'partial'}>
+                          {isSaved ? t('Approved & Saved') : t('Pending Teacher Approval')}
+                        </Badge>
+                      </div>
+                      <span className="text-xs text-faint capitalize">
                         {draft.subject} · {draft.topic} · {draft.difficulty}
                       </span>
-                    </div>
+                    </header>
 
-                    <div>
-                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                        Edit Question Prompt
-                      </label>
-                      <textarea
-                        rows={2}
-                        value={draft.text}
-                        onChange={(e) => updateDraft(draft.id, { text: e.target.value })}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {draft.options.map((opt, optIdx) => (
-                        <div
-                          key={opt.id}
-                          className={`p-3 rounded-lg border text-xs space-y-1 ${
-                            opt.isCorrect
-                              ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
-                              : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30'
-                          }`}
-                        >
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {String.fromCharCode(65 + optIdx)}. <MathText text={opt.text} />
-                            {opt.isCorrect ? ' (Correct)' : ''}
-                          </div>
-                          {opt.misconceptionId && (
-                            <div className="font-mono text-[11px] text-indigo-700 dark:text-indigo-400">
-                              {opt.misconceptionId}
-                            </div>
-                          )}
-                          {opt.reasoningPathway && (
-                            <p className="text-slate-600 dark:text-slate-400">
-                              {opt.reasoningPathway}
-                            </p>
-                          )}
+                    <div className="space-y-4 p-5">
+                      {isEditing ? (
+                        <Field label={t('Edit Question Prompt')}>
+                          <Textarea
+                            rows={2}
+                            value={draft.text}
+                            onChange={(e) => updateDraft(draft.id, { text: e.target.value })}
+                          />
+                        </Field>
+                      ) : (
+                        <div className="text-[15px] leading-6 font-medium text-ink">
+                          <MathText text={draft.text} />
                         </div>
-                      ))}
+                      )}
+
+                      <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                        {draft.options.map((opt, optIdx) => (
+                          <div
+                            key={opt.id}
+                            className={cn(
+                              'space-y-1 rounded-control border p-3 text-[13px]',
+                              opt.isCorrect ? 'border-attained/30 bg-attained-soft/60' : 'border-line bg-subtle/40',
+                            )}
+                          >
+                            <div className="flex items-start gap-2 font-medium text-ink">
+                              <span
+                                className={cn(
+                                  'flex size-5 shrink-0 items-center justify-center rounded-[6px] font-mono text-[11px] font-semibold',
+                                  opt.isCorrect ? 'bg-attained text-accent-fg' : 'bg-surface text-muted ring-1 ring-line ring-inset',
+                                )}
+                              >
+                                {String.fromCharCode(65 + optIdx)}
+                              </span>
+                              <span className="min-w-0">
+                                <MathText text={opt.text} />
+                                {opt.isCorrect && <span className="ml-1 text-attained">· {t('Correct')}</span>}
+                              </span>
+                            </div>
+                            {opt.misconceptionId && (
+                              <div className="pl-7 font-mono text-[11px] text-accent-text">{opt.misconceptionId}</div>
+                            )}
+                            {opt.reasoningPathway && (
+                              <p className="m-0 pl-7 text-xs leading-5 text-muted">{opt.reasoningPathway}</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
+                    <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line bg-subtle/40 px-5 py-3">
+                      {!isSaved && (
+                        <>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="hover:text-gap sm:mr-auto"
+                            onClick={() => setRejectedDraftIds((prev) => ({ ...prev, [draft.id]: true }))}
+                          >
+                            <X className="size-3.5" aria-hidden />
+                            <span>{t('Reject')}</span>
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-pressed={isEditing}
+                            onClick={() => setEditingDraftIds((prev) => ({ ...prev, [draft.id]: !prev[draft.id] }))}
+                          >
+                            <PenLine className="size-3.5" aria-hidden />
+                            <span>{isEditing ? t('Done editing') : t('Edit')}</span>
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        variant={activeSession ? 'outline' : 'primary'}
+                        size="sm"
                         disabled={isSaved}
                         onClick={() => void handleApproveAndSaveDraft(draft, false)}
-                        className="px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50"
                       >
-                        Approve & Save to Bank
-                      </button>
+                        {!activeSession && <CheckCircle2 className="size-3.5" aria-hidden />}
+                        <span>{t('Approve & Save to Bank')}</span>
+                      </Button>
                       {activeSession && (
-                        <button
-                          type="button"
+                        <Button
+                          variant="primary"
+                          size="sm"
                           disabled={isSaved}
                           onClick={() => void handleApproveAndSaveDraft(draft, true)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50"
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <CheckCircle2 className="size-3.5" aria-hidden />
                           <span>
                             {isSaved
-                              ? 'Approved & Added'
-                              : `Approve & Add to ${activeSession.code}`}
+                              ? t('Approved & Added')
+                              : t('Approve & Add to {code}', { code: activeSession.code })}
                           </span>
-                        </button>
+                        </Button>
                       )}
-                    </div>
-                  </div>
+                    </footer>
+                  </article>
                 );
               })}
             </div>
@@ -1010,3 +979,16 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
     </div>
   );
 };
+
+/** Labelled form field: label above, optional hint beside it. */
+function Field({ label, hint, children }: { label: React.ReactNode; hint?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <label className="block min-w-0 space-y-1.5">
+      <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+        <span className="text-[13px] font-medium text-ink">{label}</span>
+        {hint && <span className="text-xs text-faint">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  );
+}

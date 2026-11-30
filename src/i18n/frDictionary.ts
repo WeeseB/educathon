@@ -1,3 +1,9 @@
+import { FR_DICTIONARY_UI } from './frDictionary.ui';
+import { FR as FR_PUBLIC_QUIZ } from './fr/public-quiz';
+import { FR as FR_LIVE_STUDIO } from './fr/live-studio';
+import { FR as FR_REPORTS_ASSESSMENTS } from './fr/reports-assessments';
+import { FR as FR_STUDENTS_CREATOR } from './fr/students-creator';
+
 /**
  * English → French UI dictionary (exact visible-text matches).
  * Covers navigation, landing, login, student portal, professor portal shell and live-quiz pages.
@@ -182,3 +188,6 @@ export const FR_DICTIONARY: Record<string, string> = {
   'Export Excel (.xlsx)': 'Exporter Excel (.xlsx)',
   'Print / Save PDF': 'Imprimer / Enregistrer en PDF',
 };
+
+// Strings rendered through t() in the redesigned screens.
+Object.assign(FR_DICTIONARY, FR_PUBLIC_QUIZ, FR_LIVE_STUDIO, FR_REPORTS_ASSESSMENTS, FR_STUDENTS_CREATOR, FR_DICTIONARY_UI);

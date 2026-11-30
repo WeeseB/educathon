@@ -1,0 +1,120 @@
+/** French for the public header, landing page, live-quiz join/classroom pages and projector view. */
+export const FR: Record<string, string> = {
+  // TopNav
+  'My Student Courses': 'Mes cours étudiant',
+  'Menu': 'Menu',
+  'Language & theme': 'Langue et thème',
+
+  // Landing
+  'Entrepreneurship foundations': 'Fondements de l’entrepreneuriat',
+  'Business startup regulations': 'Réglementation de la création d’entreprise',
+  '+46 pp since Test 1': '+46 pts depuis le Test 1',
+  'Target met on latest': 'Objectif atteint au dernier test',
+  'Business plan evaluation': 'Évaluation du plan d’affaires',
+  'Environmental & life cycle analysis': 'Analyse environnementale et du cycle de vie',
+  'Taught, not assessed': 'Enseigné, non évalué',
+  'Outcome tracking': 'Suivi des acquis',
+  'Import your official PDF/DOCX syllabus or build it manually. Verbatim CLO and SO/PLO wording, with planned, taught, assessed and attained states kept separate.':
+    'Importez votre syllabus officiel PDF/DOCX ou construisez-le manuellement. Formulation exacte des CLO et SO/PLO, avec les états prévu, enseigné, évalué et atteint bien distingués.',
+  'Latest and cumulative attainment': 'Atteinte la plus récente et cumulative',
+  'Explicit denominators (active, absent, exempt, withdrawn)': 'Dénominateurs explicites (actifs, absents, dispensés, retirés)',
+  'Gradebook & Excel': 'Carnet de notes et Excel',
+  'Record exercise-level paper exam marks manually or from Excel. Genuine XLSX/CSV roster and gradebook templates round-trip with your existing workflow.':
+    'Saisissez les notes d’examen papier par exercice, manuellement ou depuis Excel. De vrais modèles XLSX/CSV de liste et de carnet de notes s’intègrent à votre flux de travail existant.',
+  'Exercise-level marks, not just totals': 'Notes par exercice, pas seulement des totaux',
+  'Group and individual rubric scores kept apart': 'Scores de grille de groupe et individuels séparés',
+  'Exam alignment': 'Alignement des examens',
+  'Upload professor-authored exams before administration. AI extracts exercises and suggests CLO mappings for your approval, without ever modifying your exam.':
+    'Téléversez vos examens avant leur passation. L’IA extrait les exercices et propose des correspondances CLO à valider, sans jamais modifier votre examen.',
+  'Interactive Exercise × CLO matrix': 'Matrice interactive Exercice × CLO',
+  'Flags unassessed or below-target outcomes': 'Signale les acquis non évalués ou sous l’objectif',
+  'Live diagnostics': 'Diagnostics en direct',
+  'Optional in-class quizzes on any smartphone, with misconception-aware distractors and optional confidence ratings. Results are shown to the class only in aggregate.':
+    'Quiz facultatifs en classe sur n’importe quel smartphone, avec des distracteurs liés aux idées fausses et un niveau de confiance optionnel. Les résultats ne sont montrés à la classe que de façon agrégée.',
+  'QR join, no student account needed': 'Accès par QR, sans compte étudiant',
+  'Before/after intervention comparison': 'Comparaison avant/après intervention',
+  'Course reports': 'Rapports de cours',
+  'Semester Course Assessment Reports in PDF and Excel, with grounded commentary that cites the evidence it is based on.':
+    'Rapports semestriels d’évaluation du cours en PDF et Excel, avec un commentaire fondé qui cite les preuves sur lesquelles il repose.',
+  'Print-ready layouts': 'Mises en page prêtes à imprimer',
+  'Excel export for accreditation files': 'Export Excel pour les dossiers d’accréditation',
+  'Student learning gaps': 'Lacunes d’apprentissage des étudiants',
+  'Students see constructive, private feedback on outcomes to revisit and the chapters that cover them — never a public ranking.':
+    'Les étudiants reçoivent un retour constructif et privé sur les acquis à revoir et les chapitres correspondants — jamais de classement public.',
+  'Reassessment improvement made visible': 'Les progrès après réévaluation sont visibles',
+  'Missing evidence shown as missing, not 0%': 'Preuve manquante affichée comme manquante, pas 0 %',
+  'Syllabus, gradebook, alignment & reports': 'Syllabus, notes, alignement et rapports',
+  'Your outcomes, gaps and released results': 'Vos acquis, lacunes et résultats publiés',
+  'Opening MGT 440 Demo...': 'Ouverture de la démo MGT 440...',
+  'Explore Demonstration (MGT 440)': 'Explorer la démonstration (MGT 440)',
+  'Quiz code': 'Code du quiz',
+  '8 CLOs • 9 PLOs': '8 CLO • 9 PLO',
+  'Latest vs Target (75%)': 'Dernier résultat vs objectif (75 %)',
+  'Missing evidence is never reported as 0%, and SO/PLO views clearly distinguish course contribution from unconfigured institutional aggregation formulas.':
+    'Une preuve manquante n’est jamais comptée comme 0 %, et les vues SO/PLO distinguent clairement la contribution du cours des formules d’agrégation institutionnelles non configurées.',
+  'What ConceptLens does': 'Ce que fait ConceptLens',
+  'Turn everyday syllabi, paper exams, rubrics, and optional live quizzes into clear learning evidence.':
+    'Transformez syllabus, examens papier, grilles et quiz en direct facultatifs en preuves d’apprentissage claires.',
+  'Privacy & academic honesty': 'Confidentialité et honnêteté académique',
+  'Evidence you can defend in front of an accreditation committee.': 'Des preuves défendables devant un comité d’accréditation.',
+  'Missing evidence is reported as missing — never silently counted as 0%.': 'Une preuve manquante est signalée comme manquante — jamais comptée silencieusement comme 0 %.',
+  'AI suggestions always wait for professor approval; outcome math is deterministic.': 'Les suggestions de l’IA attendent toujours la validation du professeur ; le calcul des acquis est déterministe.',
+  'Live quiz results are public only in aggregate. Students join with an alias, no account.': 'Les résultats des quiz en direct ne sont publics que de façon agrégée. Les étudiants rejoignent avec un pseudonyme, sans compte.',
+  'Students see only their own released results, never a class ranking.': 'Les étudiants ne voient que leurs propres résultats publiés, jamais un classement.',
+  'Footer': 'Pied de page',
+
+  // Join page
+  'Joining Classroom...': 'Connexion à la classe...',
+  'Privacy notice: ConceptLens stores only your display name or alias, a temporary session identifier, and your responses for this session. Individual answers are never publicly ranked.':
+    'Confidentialité : ConceptLens conserve uniquement votre nom affiché ou pseudonyme, un identifiant de session temporaire et vos réponses pour cette session. Les réponses individuelles ne sont jamais classées publiquement.',
+  'Looking for Career Orientation instead? Explore Your Future →': 'Vous cherchez plutôt l’orientation professionnelle ? Explorez votre avenir →',
+
+  // Classroom page
+  'Lobby': 'Salle d’attente',
+  'Answering open': 'Réponses ouvertes',
+  'Results released': 'Résultats publiés',
+  'You’re in the classroom': 'Vous êtes dans la classe',
+  'Topic': 'Thème',
+  'Connected': 'Connectés',
+  'Question {n} of {total}': 'Question {n} sur {total}',
+  'Follow-up Check': 'Vérification de suivi',
+  '{n} of {total} submitted': '{n} sur {total} envoyées',
+  'Quiz progress': 'Progression du quiz',
+  'How sure do you feel about this choice?': 'À quel point êtes-vous sûr de ce choix ?',
+  'Submitting...': 'Envoi...',
+  'Hold tight': 'Un instant',
+  '{n} of {total} responses collected': '{n} réponses recueillies sur {total}',
+  'Class Discussion · Question {n}': 'Discussion en classe · Question {n}',
+  'Thank you for taking part': 'Merci de votre participation',
+  'Thank you for participating in {title}. Every response helps your teacher tailor upcoming lessons to how the class thinks.':
+    'Merci d’avoir participé à {title}. Chaque réponse aide votre enseignant à adapter les prochains cours à la façon dont la classe raisonne.',
+  'Explore Your Future (Optional)': 'Explorez votre avenir (facultatif)',
+
+  // Presentation page
+  'Presentation unavailable': 'Présentation indisponible',
+  'Return to Teacher Dashboard': 'Retour au tableau de bord enseignant',
+  'Loading classroom display...': 'Chargement de l’affichage de classe...',
+  'Accepting responses': 'Réponses acceptées',
+  '{n} joined': '{n} connectés',
+  'Exit full screen': 'Quitter le plein écran',
+  'Enter full screen': 'Plein écran',
+  'Controls': 'Commandes',
+  'Join from any smartphone — no account required': 'Rejoignez depuis n’importe quel smartphone — aucun compte requis',
+  'Scan the QR code or enter code': 'Scannez le code QR ou saisissez le code',
+  'Students connected': 'Étudiants connectés',
+  'Prepared diagnostic questions': 'Questions diagnostiques préparées',
+  '{n} / {total} submitted': '{n} / {total} envoyées',
+  'Responses received': 'Réponses reçues',
+  'Aggregate Class Results · {n} responses': 'Résultats agrégés de la classe · {n} réponses',
+  'Public display — individual student responses remain private': 'Affichage public — les réponses individuelles restent privées',
+  'Possible reasoning pattern:': 'Raisonnement possible :',
+  'Before & After Intervention (Matched Cohort)': 'Avant et après intervention (cohorte appariée)',
+  'Before': 'Avant',
+  'After': 'Après',
+  'Change': 'Évolution',
+  'Based on {n} students who answered both items.': 'Basé sur {n} étudiants ayant répondu aux deux questions.',
+  'Assessment Complete': 'Évaluation terminée',
+  '{n} students participated in {title}.': '{n} étudiants ont participé à {title}.',
+  '{n} of {total} assessed students showed supporting responses ({repeated} repeated)':
+    '{n} étudiants évalués sur {total} ont donné des réponses concordantes ({repeated} de façon répétée)',
+};

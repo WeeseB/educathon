@@ -14,9 +14,9 @@ import {
 } from 'recharts';
 import {
   AlertTriangle,
-  Download,
   FileSpreadsheet,
   Info,
+  Lock,
   Plus,
   Printer,
   ShieldCheck,
@@ -30,6 +30,13 @@ import type {
   CourseRecord,
   ProfessorInterventionLog,
 } from '../../types/academic';
+import { tooltipStyle, useChartTheme } from '../../design/chartTheme';
+import { cloStatusTone } from '../../design/academic';
+import { Callout, DataFrame, SelectField, Switch, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Input, Textarea } from '../../design/ui/Input';
+import { useT } from '../../i18n/t';
 
 interface ReportsTabProps {
   course: CourseRecord;
@@ -61,6 +68,8 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   getAuthHeaders,
   onUpdateCourse,
 }) => {
+  const t = useT();
+  const chart = useChartTheme();
   const [anonymized, setAnonymized] = useState(true);
   const [selectedDistAssessmentId, setSelectedDistAssessmentId] = useState<string>(
     analytics.assessmentSummaries[0]?.assessmentId ?? ''
@@ -107,7 +116,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         name: `${a.name} (Wk ${a.academicWeek})`,
       };
       for (const clo of analytics.cloSummaries) {
-        const pt = clo.assessmentTrend.find((t) => t.assessmentId === a.id);
+        const pt = clo.assessmentTrend.find((tp) => tp.assessmentId === a.id);
         if (pt) {
           row[clo.cloCode] = roundDisplay(pt.averagePercent);
         }
@@ -212,333 +221,351 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     }
   };
 
-  const lineColors = ['#0D9488', '#3730A3', '#D97706', '#E11D48', '#2563EB'];
+  const lineColors = chart.series;
+  const axisTick = { fontSize: 11, fill: chart.axis };
+  const cohortTarget = course.attainmentPolicy.cohortTargetPercent;
+  const assessedCloCount = analytics.cloSummaries.filter((c) => c.studentsWithValidEvidence > 0).length;
+  const taughtNotAssessedCount = analytics.cloSummaries.filter((c) => c.statusCode === 'taught_not_assessed').length;
+  const cloTargetMetCount = analytics.cloSummaries.filter(
+    (c) =>
+      c.statusCode === 'target_met_latest' ||
+      c.statusCode === 'cumulative_target_met' ||
+      c.statusCode === 'improvement_observed'
+  ).length;
+  const methodologyNumber = commentary ? 7 : 6;
 
   return (
     <div className="space-y-6">
       {/* Top Action Controls — hidden in Print/PDF */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-            <input
-              type="checkbox"
-              checked={anonymized}
-              onChange={(e) => setAnonymized(e.target.checked)}
-              className="rounded border-slate-300 text-teal-600"
-            />
-            <ShieldCheck className="h-4 w-4 text-teal-600" />
-            Anonymized / Aggregate-Only Report
-          </label>
-          <span className="text-xs text-slate-500">
-            {anonymized
-              ? 'Safe for departmental/institutional sharing — zero student names or IDs.'
-              : 'Internal professor copy — includes student-level attention appendix.'}
-          </span>
-        </div>
+      <div className="no-print flex flex-col gap-4 rounded-card border border-line bg-surface p-4 shadow-raise lg:flex-row lg:items-center lg:justify-between">
+        <Switch
+          checked={anonymized}
+          onChange={(next) => setAnonymized(next)}
+          label={
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="size-4 text-attained" aria-hidden />
+              {t('Anonymized / Aggregate-Only Report')}
+            </span>
+          }
+          description={
+            anonymized
+              ? t('Safe for departmental/institutional sharing — zero student names or IDs.')
+              : t('Internal professor copy — includes student-level attention appendix.')
+          }
+        />
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={generatingAi}
-            onClick={() => void handleGenerateCommentary()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            {generatingAi ? 'Generating Grounded Commentary…' : 'AI Grounded Commentary'}
-          </button>
-
-          <button
-            type="button"
-            disabled={exportingXlsx}
-            onClick={() => void handleExportExcel()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-            {exportingXlsx ? 'Exporting…' : 'Export Excel (.xlsx)'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
-          >
-            <Printer className="h-3.5 w-3.5" />
-            Print / Save PDF
-          </button>
+          <Button variant="outline" size="sm" disabled={generatingAi} onClick={() => void handleGenerateCommentary()}>
+            <Sparkles className="size-4 text-accent-text" aria-hidden />
+            {generatingAi ? t('Generating Grounded Commentary…') : t('AI Grounded Commentary')}
+          </Button>
+          <Button variant="outline" size="sm" disabled={exportingXlsx} onClick={() => void handleExportExcel()}>
+            <FileSpreadsheet className="size-4 text-attained" aria-hidden />
+            {exportingXlsx ? t('Exporting…') : t('Export Excel (.xlsx)')}
+          </Button>
+          <Button variant="primary" size="sm" onClick={() => window.print()}>
+            <Printer className="size-4" aria-hidden />
+            {t('Print / Save PDF')}
+          </Button>
         </div>
       </div>
 
       {errorMsg && (
-        <div className="no-print rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
-          {errorMsg}
+        <div role="alert" className="no-print">
+          <Callout tone="gap" icon={<AlertTriangle />}>
+            {errorMsg}
+          </Callout>
         </div>
       )}
 
       {/* Printable Report Surface */}
-      <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-8">
+      <article
+        aria-label={t('Course Learning Outcome Assessment Report')}
+        className="space-y-10 rounded-card border border-line bg-surface p-5 shadow-raise sm:p-8 lg:p-10"
+      >
         {/* Institutional Header */}
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800">
-          <div>
+        <header className="print-break-inside-avoid space-y-5 border-b-2 border-ink pb-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
             <BrandLogo variant="horizontal" size="sm" />
-            <h2 className="mt-3 text-xl font-bold text-slate-900 dark:text-white">
-              Course Learning Outcome Assessment Report
-            </h2>
-            <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-              {course.courseCode} — {course.courseTitle} ({course.academicTerm} · {course.section})
-            </p>
-            <p className="text-xs text-slate-500">
-              {course.institutionName} · {course.faculty} · {course.department} · {course.programme}
-            </p>
+            <Badge tone={anonymized ? 'attained' : 'gap'} className="uppercase tracking-wide">
+              {anonymized ? <ShieldCheck aria-hidden /> : <Lock aria-hidden />}
+              {anonymized ? t('Anonymized Aggregate Report') : t('Internal Professor Copy')}
+            </Badge>
           </div>
-          <div className="text-right text-xs text-slate-600 dark:text-slate-400">
-            <div className="font-semibold text-slate-900 dark:text-white">
-              {anonymized ? 'ANONYMIZED AGGREGATE REPORT' : 'INTERNAL PROFESSOR COPY'}
+
+          <div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_auto] md:items-end">
+            <div className="min-w-0 space-y-1.5">
+              <p className="m-0 text-overline font-semibold tracking-[0.08em] text-faint uppercase">
+                {course.institutionName}
+              </p>
+              <h2 className="m-0 text-2xl leading-tight font-semibold tracking-tight text-ink sm:text-[28px]">
+                {t('Course Learning Outcome Assessment Report')}
+              </h2>
+              <p className="m-0 text-sm font-medium text-ink">
+                {course.courseCode} — {course.courseTitle}
+              </p>
+              <p className="m-0 text-[13px] leading-5 text-muted">
+                {course.academicTerm} · {course.section} · {course.faculty} · {course.department} · {course.programme}
+              </p>
             </div>
-            <div>Instructor: {course.ownerName}</div>
-            <div>Academic Progress: Week {course.currentWeek} of {course.totalWeeks}</div>
-            <div>Attainment Policy v{course.attainmentPolicy.version}</div>
-            <div>Generated: {new Date(analytics.computedAt).toLocaleDateString()}</div>
+
+            <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5 md:min-w-64">
+              <dt className="text-faint">{t('Instructor')}</dt>
+              <dd className="m-0 font-medium text-ink">{course.ownerName}</dd>
+              <dt className="text-faint">{t('Academic progress')}</dt>
+              <dd className="m-0 font-medium text-ink tabular-nums">
+                {t('Week {n} of {total}', { n: course.currentWeek, total: course.totalWeeks })}
+              </dd>
+              <dt className="text-faint">{t('Attainment policy')}</dt>
+              <dd className="m-0 font-medium text-ink tabular-nums">v{course.attainmentPolicy.version}</dd>
+              <dt className="text-faint">{t('Generated')}</dt>
+              <dd className="m-0 font-medium text-ink tabular-nums">
+                {new Date(analytics.computedAt).toLocaleDateString()}
+              </dd>
+            </dl>
           </div>
-        </div>
+        </header>
 
         {/* Demo Data Transparency Notice */}
         {course.isDemonstrationCourse && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <strong>Demonstration Course Disclosure:</strong> Syllabus metadata, verbatim CLOs, PLOs,
-              alignment matrix, and 15-week schedule originate from the official Université La Sagesse MGT 440
-              Fall 2026 syllabus. Student roster, examination items, rubric scores, and marks are synthetic
-              demonstration data for workflow illustration only.
-            </div>
-          </div>
+          <Callout
+            tone="partial"
+            icon={<AlertTriangle />}
+            title={t('Demonstration Course Disclosure')}
+            className="print-break-inside-avoid"
+          >
+            {t(
+              'Syllabus metadata, verbatim CLOs, PLOs, alignment matrix, and 15-week schedule originate from the official Université La Sagesse MGT 440 Fall 2026 syllabus. Student roster, examination items, rubric scores, and marks are synthetic demonstration data for workflow illustration only.'
+            )}
+          </Callout>
         )}
 
         {/* Section 1: Course & Teaching Coverage Summary */}
-        <section className="print-break-inside-avoid">
-          <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-            1. Enrolment & Teaching Coverage Overview
-          </h3>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">Active Enrolment</div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {analytics.activeEnrolledCount}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {analytics.withdrawnCount} withdrawn · {analytics.totalEnrolledAll} total registered
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">Teaching Coverage (Week {course.currentWeek})</div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {analytics.completedChaptersByCurrentWeek}/{analytics.scheduledChaptersByCurrentWeek}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {analytics.completedChaptersTotal}/{analytics.totalChapters} total syllabus chapters completed
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">CLOs Assessed</div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
-                {analytics.cloSummaries.filter((c) => c.studentsWithValidEvidence > 0).length}/
-                {analytics.cloSummaries.length}
-              </div>
-              <div className="text-[11px] text-slate-500">
-                {analytics.cloSummaries.filter((c) => c.statusCode === 'taught_not_assessed').length} taught
-                without assessment evidence
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">CLOs Meeting Cohort Target</div>
-              <div className="mt-1 text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-300">
-                {
-                  analytics.cloSummaries.filter(
-                    (c) =>
-                      c.statusCode === 'target_met_latest' ||
-                      c.statusCode === 'cumulative_target_met' ||
-                      c.statusCode === 'improvement_observed'
-                  ).length
-                }
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Target: {course.attainmentPolicy.cohortTargetPercent ?? '—'}% of assessed students ≥{' '}
-                {course.attainmentPolicy.individualThresholdPercent ?? '—'}%
-              </div>
-            </div>
-          </div>
-        </section>
+        <ReportSection id="report-s1" number="S1" title={t('Enrolment & Teaching Coverage Overview')}>
+          <dl className="m-0 grid gap-px overflow-hidden rounded-control border border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+            <ReportMetric
+              label={t('Active Enrolment')}
+              value={analytics.activeEnrolledCount}
+              hint={t('{w} withdrawn · {n} total registered', {
+                w: analytics.withdrawnCount,
+                n: analytics.totalEnrolledAll,
+              })}
+            />
+            <ReportMetric
+              label={t('Teaching Coverage (Week {n})', { n: course.currentWeek })}
+              value={`${analytics.completedChaptersByCurrentWeek}/${analytics.scheduledChaptersByCurrentWeek}`}
+              hint={t('{done}/{total} total syllabus chapters completed', {
+                done: analytics.completedChaptersTotal,
+                total: analytics.totalChapters,
+              })}
+            />
+            <ReportMetric
+              label={t('CLOs Assessed')}
+              value={`${assessedCloCount}/${analytics.cloSummaries.length}`}
+              hint={t('{n} taught without assessment evidence', { n: taughtNotAssessedCount })}
+            />
+            <ReportMetric
+              label={t('CLOs Meeting Cohort Target')}
+              value={cloTargetMetCount}
+              valueClassName="text-attained"
+              hint={t('Target: {target}% of assessed students ≥ {threshold}%', {
+                target: course.attainmentPolicy.cohortTargetPercent ?? '—',
+                threshold: course.attainmentPolicy.individualThresholdPercent ?? '—',
+              })}
+            />
+          </dl>
+        </ReportSection>
 
         {/* Section 2: CLO Attainment Chart & Table */}
-        <section className="print-break-inside-avoid">
-          <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-            2. Course Learning Outcomes (CLO) Attainment
-          </h3>
-          <div className="mt-3 h-72 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
+        <ReportSection id="report-s2" number="S2" title={t('Course Learning Outcomes (CLO) Attainment')}>
+          <ReportFigure
+            label={t('Figure 1.')}
+            caption={
+              cohortTarget !== null
+                ? t('Latest and cumulative cohort attainment by CLO. The dashed line marks the cohort target of {n}%.', {
+                    n: cohortTarget,
+                  })
+                : t('Latest and cumulative cohort attainment by CLO.')
+            }
+            heightClass="h-72"
+          >
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={cloBarData} margin={{ top: 12, right: 20, left: 0, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
-                <XAxis dataKey="code" tick={{ fontSize: 12 }} />
-                <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 12 }} />
+                <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} vertical={false} />
+                <XAxis dataKey="code" tick={axisTick} stroke={chart.grid} />
+                <YAxis domain={[0, 100]} unit="%" tick={axisTick} stroke={chart.grid} />
                 <Tooltip
-                  formatter={(val) =>
-                    val !== null && val !== undefined ? `${val}%` : 'No evidence'
-                  }
+                  contentStyle={tooltipStyle(chart)}
+                  cursor={{ fill: chart.grid, opacity: 0.4 }}
+                  formatter={(val) => (val !== null && val !== undefined ? `${val}%` : t('No evidence'))}
                 />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                {course.attainmentPolicy.cohortTargetPercent !== null && (
+                <Legend wrapperStyle={{ fontSize: 12, color: chart.axis }} />
+                {cohortTarget !== null && (
                   <ReferenceLine
-                    y={course.attainmentPolicy.cohortTargetPercent}
-                    stroke="#E11D48"
+                    y={cohortTarget}
+                    stroke={chart.gap}
                     strokeDasharray="4 4"
                     label={{
-                      value: `Target ${course.attainmentPolicy.cohortTargetPercent}%`,
+                      value: t('Target {n}%', { n: cohortTarget }),
                       position: 'right',
                       fontSize: 11,
-                      fill: '#E11D48',
+                      fill: chart.gap,
                     }}
                   />
                 )}
-                <Bar dataKey="latest" name="Latest Attainment (%)" fill="#0D9488" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="latest" name={t('Latest Attainment (%)')} fill={chart.series[1]} radius={[4, 4, 0, 0]} />
                 <Bar
                   dataKey="cumulative"
-                  name="Cumulative Attainment (%)"
-                  fill="#3730A3"
+                  name={t('Cumulative Attainment (%)')}
+                  fill={chart.series[0]}
                   radius={[4, 4, 0, 0]}
                 />
               </BarChart>
             </ResponsiveContainer>
-          </div>
+          </ReportFigure>
 
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
-                  <th className="px-3 py-2 font-semibold">CLO</th>
-                  <th className="px-3 py-2 font-semibold">Short Description</th>
-                  <th className="px-3 py-2 text-center font-semibold">Assessed / Active</th>
-                  <th className="px-3 py-2 text-right font-semibold">Latest Attainment</th>
-                  <th className="px-3 py-2 text-right font-semibold">Cumulative</th>
-                  <th className="px-3 py-2 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {analytics.cloSummaries.map((c) => (
-                  <tr key={c.cloId}>
-                    <td className="px-3 py-2 font-bold text-indigo-950 dark:text-indigo-300">
-                      {c.cloCode}
-                    </td>
-                    <td className="px-3 py-2 text-slate-700 dark:text-slate-300">
-                      {c.shortDescription}
-                    </td>
-                    <td className="px-3 py-2 text-center tabular-nums">
-                      {c.studentsWithValidEvidence} / {c.totalEnrolledActive}
-                      {c.studentsAbsentCount > 0 ? ` (${c.studentsAbsentCount} abs)` : ''}
-                    </td>
-                    <td className="px-3 py-2 text-right font-semibold tabular-nums">
-                      {c.latestCohortAttainmentPercent !== null
-                        ? `${roundDisplay(c.latestCohortAttainmentPercent)}%`
-                        : '—'}
-                    </td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {c.cumulativeCohortAttainmentPercent !== null
-                        ? `${roundDisplay(c.cumulativeCohortAttainmentPercent)}%`
-                        : '—'}
-                    </td>
-                    <td className="px-3 py-2 font-medium">{c.statusLabel}</td>
+          <figure className="m-0 space-y-2">
+            <DataFrame label={t('CLO attainment table')}>
+              <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-[13px]">
+                <thead>
+                  <tr>
+                    <th scope="col" className={TH}>{t('CLO')}</th>
+                    <th scope="col" className={TH}>{t('Short Description')}</th>
+                    <th scope="col" className={cn(TH, 'text-center')}>{t('Assessed / Active')}</th>
+                    <th scope="col" className={cn(TH, 'text-right')}>{t('Latest Attainment')}</th>
+                    <th scope="col" className={cn(TH, 'text-right')}>{t('Cumulative')}</th>
+                    <th scope="col" className={TH}>{t('Status')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                </thead>
+                <tbody>
+                  {analytics.cloSummaries.map((c) => (
+                    <tr key={c.cloId}>
+                      <th scope="row" className={cn(TD, 'font-semibold whitespace-nowrap text-accent-text')}>
+                        {c.cloCode}
+                      </th>
+                      <td className={cn(TD, 'text-muted')}>{c.shortDescription}</td>
+                      <td className={cn(TD, 'text-center whitespace-nowrap text-ink tabular-nums')}>
+                        {c.studentsWithValidEvidence} / {c.totalEnrolledActive}
+                        {c.studentsAbsentCount > 0 ? ` (${c.studentsAbsentCount} abs)` : ''}
+                      </td>
+                      <td className={cn(TD, 'text-right font-semibold text-ink tabular-nums')}>
+                        {c.latestCohortAttainmentPercent !== null
+                          ? `${roundDisplay(c.latestCohortAttainmentPercent)}%`
+                          : '—'}
+                      </td>
+                      <td className={cn(TD, 'text-right text-ink tabular-nums')}>
+                        {c.cumulativeCohortAttainmentPercent !== null
+                          ? `${roundDisplay(c.cumulativeCohortAttainmentPercent)}%`
+                          : '—'}
+                      </td>
+                      <td className={TD}>
+                        <Badge size="sm" tone={cloStatusTone(c.statusCode)}>
+                          {c.statusLabel}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </DataFrame>
+            <figcaption className="text-xs leading-5 text-muted">
+              <span className="font-semibold text-ink">{t('Table 1.')}</span>{' '}
+              {t('CLO attainment summary with evidence denominators (active students only).')}
+            </figcaption>
+          </figure>
+        </ReportSection>
 
-        {/* Section 3: Assessments & Score Distribution + Reassessment Progression */}
-        <section className="grid gap-6 lg:grid-cols-2 print-break-inside-avoid">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-                3. Assessment Score Distribution
-              </h3>
-              <select
+        {/* Section 3 + 4: Assessments & Score Distribution + Reassessment Progression */}
+        <div className="print-page-break grid gap-10 lg:grid-cols-2 lg:gap-8">
+          <ReportSection
+            id="report-s3"
+            number="S3"
+            title={t('Assessment Score Distribution')}
+            actions={
+              <SelectField
+                aria-label={t('Assessment shown in distribution')}
                 value={selectedDistSummary?.assessmentId ?? ''}
                 onChange={(e) => setSelectedDistAssessmentId(e.target.value)}
-                className="no-print rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                className="h-8 max-w-full text-[13px]"
               >
                 {analytics.assessmentSummaries.map((a) => (
                   <option key={a.assessmentId} value={a.assessmentId}>
                     {a.name}
                   </option>
                 ))}
-              </select>
-            </div>
+              </SelectField>
+            }
+          >
             {selectedDistSummary && (
-              <>
-                <div className="mt-2 h-56 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={selectedDistSummary.distributionBuckets}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="count" name="Students" fill="#1E1B4B" radius={[4, 4, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-                <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600 dark:text-slate-400">
-                  <span>
-                    Assessed: <strong>{selectedDistSummary.assessedStudents}</strong>
-                  </span>
-                  <span>
-                    Absent: <strong>{selectedDistSummary.absentStudents}</strong>
-                  </span>
-                  <span>
-                    Mean:{' '}
-                    <strong>
-                      {selectedDistSummary.averagePercent !== null
-                        ? `${roundDisplay(selectedDistSummary.averagePercent)}%`
-                        : '—'}
-                    </strong>
-                  </span>
-                  <span>
-                    Median:{' '}
-                    <strong>
-                      {selectedDistSummary.medianPercent !== null
-                        ? `${roundDisplay(selectedDistSummary.medianPercent)}%`
-                        : '—'}
-                    </strong>
-                  </span>
-                </div>
-              </>
+              <ReportFigure
+                label={t('Figure 2.')}
+                caption={t('Distribution of student scores — {name}.', { name: selectedDistSummary.name })}
+                heightClass="h-56"
+                footer={
+                  <dl className="m-0 grid grid-cols-2 gap-px overflow-hidden rounded-control border border-line bg-line text-xs sm:grid-cols-4">
+                    <MiniStat label={t('Assessed')} value={selectedDistSummary.assessedStudents} />
+                    <MiniStat label={t('Absent')} value={selectedDistSummary.absentStudents} />
+                    <MiniStat
+                      label={t('Mean')}
+                      value={
+                        selectedDistSummary.averagePercent !== null
+                          ? `${roundDisplay(selectedDistSummary.averagePercent)}%`
+                          : '—'
+                      }
+                    />
+                    <MiniStat
+                      label={t('Median')}
+                      value={
+                        selectedDistSummary.medianPercent !== null
+                          ? `${roundDisplay(selectedDistSummary.medianPercent)}%`
+                          : '—'
+                      }
+                    />
+                  </dl>
+                }
+              >
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={selectedDistSummary.distributionBuckets}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} vertical={false} />
+                    <XAxis dataKey="label" tick={axisTick} stroke={chart.grid} />
+                    <YAxis allowDecimals={false} tick={axisTick} stroke={chart.grid} />
+                    <Tooltip contentStyle={tooltipStyle(chart)} cursor={{ fill: chart.grid, opacity: 0.4 }} />
+                    <Bar dataKey="count" name={t('Students')} fill={chart.accent} radius={[4, 4, 0, 0]} />
+                  </BarChart>
+                </ResponsiveContainer>
+              </ReportFigure>
             )}
-          </div>
+          </ReportSection>
 
-          <div>
-            <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-              4. Reassessment Progression Over Time
-            </h3>
+          <ReportSection id="report-s4" number="S4" title={t('Reassessment Progression Over Time')}>
             {trendCloCodes.length === 0 ? (
-              <div className="mt-2 flex h-56 items-center justify-center rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
-                Reassess a CLO across two or more graded assessments to visualize cohort progression over
-                the semester.
+              <div className="flex h-56 items-center justify-center rounded-control border border-dashed border-line-strong p-4 text-center text-[13px] leading-6 text-muted">
+                {t(
+                  'Reassess a CLO across two or more graded assessments to visualize cohort progression over the semester.'
+                )}
               </div>
             ) : (
-              <div className="mt-2 h-56 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
+              <ReportFigure
+                label={t('Figure 3.')}
+                caption={t('Mean cohort score per reassessed CLO across graded assessments, in academic-week order.')}
+                heightClass="h-56"
+              >
                 <ResponsiveContainer width="100%" height="100%">
                   <LineChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
-                    <XAxis dataKey="name" tick={{ fontSize: 11 }} />
-                    <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
+                    <CartesianGrid strokeDasharray="3 3" stroke={chart.grid} vertical={false} />
+                    <XAxis dataKey="name" tick={axisTick} stroke={chart.grid} />
+                    <YAxis domain={[0, 100]} unit="%" tick={axisTick} stroke={chart.grid} />
                     <Tooltip
+                      contentStyle={tooltipStyle(chart)}
                       formatter={(val) => (val !== null && val !== undefined ? `${val}%` : '—')}
                     />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
+                    <Legend wrapperStyle={{ fontSize: 11, color: chart.axis }} />
                     {trendCloCodes.map((code, idx) => (
                       <Line
                         key={code}
                         type="monotone"
                         dataKey={code}
-                        name={`${code} Avg %`}
+                        name={t('{code} Avg %', { code })}
                         stroke={lineColors[idx % lineColors.length]}
                         strokeWidth={2.5}
                         dot={{ r: 4 }}
@@ -547,260 +574,359 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                     ))}
                   </LineChart>
                 </ResponsiveContainer>
-              </div>
+              </ReportFigure>
             )}
-          </div>
-        </section>
+          </ReportSection>
+        </div>
 
         {/* Section 5: Recorded Pedagogical Interventions */}
-        <section className="print-break-inside-avoid">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-              5. Recorded Professor Interventions & Continuous Improvement Log
-            </h3>
-            <button
-              type="button"
+        <ReportSection
+          id="report-s5"
+          number="S5"
+          title={t('Recorded Professor Interventions & Continuous Improvement Log')}
+          actions={
+            <Button
+              variant={showAddIntervention ? 'secondary' : 'outline'}
+              size="sm"
+              aria-expanded={showAddIntervention}
               onClick={() => setShowAddIntervention((v) => !v)}
-              className="no-print inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
             >
-              <Plus className="h-3.5 w-3.5" />
-              Log Intervention
-            </button>
-          </div>
-
+              <Plus className="size-4" aria-hidden />
+              {t('Log Intervention')}
+            </Button>
+          }
+        >
           {showAddIntervention && (
             <form
               onSubmit={(e) => void handleAddIntervention(e)}
-              className="no-print mt-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-900 dark:bg-indigo-950/20"
+              className="no-print space-y-4 rounded-control border border-line bg-subtle p-4"
             >
-              <div className="grid gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Academic Week
-                  </label>
-                  <input
+              <div className="grid gap-4 sm:grid-cols-3">
+                <label className="block space-y-1.5">
+                  <span className="block text-xs font-medium text-muted">{t('Academic Week')}</span>
+                  <Input
                     type="number"
                     min={1}
                     max={course.totalWeeks}
                     value={intWeek}
                     onChange={(e) => setIntWeek(Number(e.target.value))}
-                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Target CLOs
-                  </label>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
+                </label>
+                <fieldset className="m-0 space-y-1.5 border-0 p-0 sm:col-span-2">
+                  <legend className="mb-1.5 block p-0 text-xs font-medium text-muted">{t('Target CLOs')}</legend>
+                  <div className="flex flex-wrap gap-1.5">
                     {course.clos.map((c) => {
                       const active = intCloIds.includes(c.id);
                       return (
                         <button
                           key={c.id}
                           type="button"
+                          aria-pressed={active}
                           onClick={() =>
                             setIntCloIds((prev) =>
                               active ? prev.filter((x) => x !== c.id) : [...prev, c.id]
                             )
                           }
-                          className={`rounded-md px-2 py-1 text-xs font-medium ${
+                          className={cn(
+                            'h-7 rounded-full px-2.5 text-xs font-medium tabular-nums transition-colors duration-120',
                             active
-                              ? 'bg-indigo-950 text-white dark:bg-indigo-600'
-                              : 'bg-white text-slate-700 ring-1 ring-slate-300 dark:bg-slate-900 dark:text-slate-300'
-                          }`}
+                              ? 'bg-accent text-accent-fg'
+                              : 'border border-line bg-surface text-muted hover:bg-hover hover:text-ink'
+                          )}
                         >
                           {c.code}
                         </button>
                       );
                     })}
                   </div>
-                </div>
+                </fieldset>
               </div>
-              <div className="mt-3">
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Intervention Description (action taken after observing gaps)
-                </label>
-                <textarea
+              <label className="block space-y-1.5">
+                <span className="block text-xs font-medium text-muted">
+                  {t('Intervention Description (action taken after observing gaps)')}
+                </span>
+                <Textarea
                   rows={2}
                   required
                   value={intDesc}
                   onChange={(e) => setIntDesc(e.target.value)}
-                  placeholder="e.g., Conducted dedicated workshop on Porter's Five Forces & feasibility analysis prior to Test 2."
-                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  placeholder={t(
+                    "e.g., Conducted dedicated workshop on Porter's Five Forces & feasibility analysis prior to Test 2."
+                  )}
                 />
-              </div>
-              <div className="mt-3 flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddIntervention(false)}
-                  className="rounded-lg border border-slate-300 px-3 py-1 text-xs"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingIntervention}
-                  className="rounded-lg bg-indigo-950 px-3 py-1 text-xs font-semibold text-white"
-                >
-                  {savingIntervention ? 'Saving…' : 'Save Intervention'}
-                </button>
+              </label>
+              <div className="flex justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setShowAddIntervention(false)}>
+                  {t('Cancel')}
+                </Button>
+                <Button type="submit" variant="primary" size="sm" disabled={savingIntervention}>
+                  {savingIntervention ? t('Saving…') : t('Save Intervention')}
+                </Button>
               </div>
             </form>
           )}
 
-          <div className="mt-3 space-y-2">
-            {course.interventions.length === 0 ? (
-              <p className="text-xs text-slate-500">No pedagogical interventions recorded yet.</p>
-            ) : (
-              course.interventions.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="rounded-lg border border-slate-200 bg-slate-50/60 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/40"
-                >
-                  <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900 dark:text-white">
-                    <span>Week {inv.academicWeek}</span>
-                    <span className="text-slate-400">·</span>
-                    <span className="text-teal-700 dark:text-teal-300">
-                      Targets: {inv.cloIds.join(', ')}
-                    </span>
-                    <span className="text-slate-400">·</span>
-                    <span className="font-normal text-slate-500">{inv.date}</span>
+          {course.interventions.length === 0 ? (
+            <p className="m-0 text-[13px] text-muted">{t('No pedagogical interventions recorded yet.')}</p>
+          ) : (
+            <ol className="m-0 list-none divide-y divide-line border-y border-line p-0">
+              {course.interventions.map((inv) => (
+                <li key={inv.id} className="print-break-inside-avoid grid gap-1 py-3 sm:grid-cols-[8rem_minmax(0,1fr)] sm:gap-4">
+                  <div className="text-xs text-muted tabular-nums">
+                    <div className="font-semibold text-ink">{t('Week {n}', { n: inv.academicWeek })}</div>
+                    <div>{inv.date}</div>
                   </div>
-                  <p className="mt-1 text-slate-700 dark:text-slate-300">{inv.description}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </section>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-faint">{t('Targets:')}</span>
+                      {inv.cloIds.map((id) => (
+                        <Badge key={id} size="sm" tone="accent">
+                          {id}
+                        </Badge>
+                      ))}
+                    </div>
+                    <p className="m-0 text-[13px] leading-6 text-ink">{inv.description}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </ReportSection>
 
         {/* Section 6: Grounded AI Commentary (when generated) */}
         {commentary && (
-          <section className="print-break-inside-avoid rounded-xl border border-teal-200 bg-teal-50/40 p-5 dark:border-teal-900 dark:bg-teal-950/20">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-bold uppercase tracking-wide text-teal-900 dark:text-teal-200">
-                6. Grounded Analytical Commentary (AI Draft — Professor Review Required)
-              </h3>
-              <span className="rounded bg-teal-100 px-2 py-0.5 text-[11px] font-medium text-teal-800 dark:bg-teal-900/50 dark:text-teal-200">
-                Generated from anonymized aggregate statistics only
-              </span>
+          <ReportSection
+            id="report-s6"
+            number="S6"
+            title={t('Grounded Analytical Commentary (AI Draft — Professor Review Required)')}
+            className="print-page-break"
+          >
+            <div className="space-y-5 rounded-control border border-accent/20 bg-accent-soft/40 p-5">
+              <Badge tone="accent">
+                <Sparkles aria-hidden />
+                {t('Generated from anonymized aggregate statistics only')}
+              </Badge>
+              <p className="m-0 text-sm leading-7 text-ink">{commentary.executiveSummary}</p>
+              <div className="grid gap-5 md:grid-cols-2">
+                <CommentaryList title={t('Key Strengths')} tone="text-attained" items={commentary.keyStrengths} />
+                <CommentaryList title={t('Identified Learning Gaps')} tone="text-gap" items={commentary.learningGaps} />
+                <CommentaryList
+                  title={t('Reassessment & Teaching Alignment Notes')}
+                  tone="text-accent-text"
+                  items={[...commentary.reassessmentObservations, ...commentary.teachingAlignmentNotes]}
+                />
+                <CommentaryList
+                  title={t('Recommended Next Actions')}
+                  tone="text-formative"
+                  items={commentary.recommendedNextActions}
+                />
+              </div>
+              <p className="m-0 border-t border-line pt-3 text-[11px] leading-5 text-faint italic">
+                {commentary.groundedNotice}
+              </p>
             </div>
-            <p className="mt-2.5 text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-              {commentary.executiveSummary}
-            </p>
-            <div className="mt-4 grid gap-4 md:grid-cols-2 text-xs">
-              <div>
-                <h4 className="font-semibold text-emerald-800 dark:text-emerald-300">Key Strengths</h4>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.keyStrengths.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <h4 className="font-semibold text-rose-800 dark:text-rose-300">Identified Learning Gaps</h4>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.learningGaps.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <h4 className="font-semibold text-indigo-900 dark:text-indigo-300">
-                  Reassessment & Teaching Alignment Notes
-                </h4>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {[...commentary.reassessmentObservations, ...commentary.teachingAlignmentNotes].map(
-                    (s, i) => (
-                      <li key={i}>{s}</li>
-                    )
-                  )}
-                </ul>
-              </div>
-              <div>
-                <h4 className="font-semibold text-teal-900 dark:text-teal-300">Recommended Next Actions</h4>
-                <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.recommendedNextActions.map((s, i) => (
-                    <li key={i}>{s}</li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-            <p className="mt-3 text-[11px] italic text-slate-500">{commentary.groundedNotice}</p>
-          </section>
+          </ReportSection>
         )}
 
         {/* Section 7: Methodology & Limitations Disclosure */}
-        <section className="print-break-inside-avoid rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
-          <div className="flex items-center gap-1.5 font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
-            <Info className="h-4 w-4 text-indigo-700" />
-            Methodology & Limitations Disclosure
-          </div>
-          <ul className="mt-2 list-disc space-y-1 pl-5 leading-relaxed">
+        <section
+          aria-labelledby="report-methodology"
+          className="print-break-inside-avoid space-y-2 border-t border-line pt-5 text-[11.5px] leading-5 text-muted"
+        >
+          <h3 id="report-methodology" className="m-0 flex items-center gap-2 text-xs font-semibold tracking-wide text-ink uppercase">
+            <Info className="size-3.5 text-faint" aria-hidden />
+            <span className="text-accent-text tabular-nums">S{methodologyNumber}</span>
+            {t('Methodology & Limitations Disclosure')}
+          </h3>
+          <ol className="m-0 list-decimal space-y-1 pl-5">
             <li>
-              <strong>Deterministic Attainment Calculation:</strong> All percentages are computed directly
-              from professor-entered exercise-level marks and approved Exercise × CLO allocations. Multi-CLO
-              items enforce allocated max marks ≤ item max marks to prevent double counting.
+              <strong className="font-semibold text-ink">{t('Deterministic Attainment Calculation:')}</strong>{' '}
+              {t(
+                'All percentages are computed directly from professor-entered exercise-level marks and approved Exercise × CLO allocations. Multi-CLO items enforce allocated max marks ≤ item max marks to prevent double counting.'
+              )}
             </li>
             <li>
-              <strong>Thresholds & Denominators:</strong> Individual mastery threshold is{' '}
+              <strong className="font-semibold text-ink">{t('Thresholds & Denominators:')}</strong>{' '}
+              {t('Individual mastery threshold is')}{' '}
               {course.attainmentPolicy.individualThresholdPercent !== null
                 ? `${course.attainmentPolicy.individualThresholdPercent}% (${course.attainmentPolicy.individualThresholdSource})`
-                : 'unset (descriptive reporting only)'}
-              ; cohort target is{' '}
+                : t('unset (descriptive reporting only)')}
+              {'; '}
+              {t('cohort target is')}{' '}
               {course.attainmentPolicy.cohortTargetPercent !== null
                 ? `${course.attainmentPolicy.cohortTargetPercent}%`
-                : 'unset'}
-              . Withdrawn students ({analytics.withdrawnCount}) are excluded from active mastery denominators.
+                : t('unset')}
+              {'. '}
+              {t('Withdrawn students ({n}) are excluded from active mastery denominators.', {
+                n: analytics.withdrawnCount,
+              })}
             </li>
             <li>
-              <strong>Formative Separation:</strong> Live diagnostic classroom quizzes are strictly formative
-              and excluded from summative CLO calculations unless explicitly changed in Attainment Policy.
+              <strong className="font-semibold text-ink">{t('Formative Separation:')}</strong>{' '}
+              {t(
+                'Live diagnostic classroom quizzes are strictly formative and excluded from summative CLO calculations unless explicitly changed in Attainment Policy.'
+              )}
             </li>
             <li>
-              <strong>Programme / Student Outcomes:</strong>{' '}
+              <strong className="font-semibold text-ink">{t('Programme / Student Outcomes:')}</strong>{' '}
               {course.attainmentPolicy.programmeAggregationConfigured
-                ? 'Course contributions follow the configured institutional aggregation rule.'
-                : 'Course contributions to Programme / Student Outcomes are presented transparently by linked CLO without fabricating an official cross-course accreditation compliance score.'}
+                ? t('Course contributions follow the configured institutional aggregation rule.')
+                : t(
+                    'Course contributions to Programme / Student Outcomes are presented transparently by linked CLO without fabricating an official cross-course accreditation compliance score.'
+                  )}
             </li>
-          </ul>
+          </ol>
         </section>
 
         {/* Internal Appendix — ONLY rendered when Anonymized is OFF */}
         {!anonymized && (
-          <section className="print-break-inside-avoid rounded-xl border border-rose-200 bg-rose-50/30 p-4 dark:border-rose-900/50 dark:bg-rose-950/10">
-            <h3 className="text-sm font-bold uppercase tracking-wide text-rose-900 dark:text-rose-200">
-              Internal Professor Appendix — Active Students Requiring Follow-Up ({studentsWithGaps.length})
-            </h3>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-              Confidential academic advising reference. Enable Anonymized Mode before sharing externally.
-            </p>
-            <div className="mt-3 overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
+          <section
+            aria-labelledby="report-appendix"
+            className="print-page-break print-break-inside-avoid space-y-3 rounded-control border border-gap/25 bg-gap-soft/40 p-4 sm:p-5"
+          >
+            <div className="space-y-1">
+              <h3 id="report-appendix" className="m-0 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[15px] font-semibold text-ink">
+                <span className="text-xs font-semibold text-gap">{t('Appendix A')}</span>
+                {t('Internal Professor Appendix — Active Students Requiring Follow-Up ({n})', {
+                  n: studentsWithGaps.length,
+                })}
+              </h3>
+              <p className="m-0 flex items-center gap-1.5 text-xs text-muted">
+                <Lock className="size-3.5 text-gap" aria-hidden />
+                {t('Confidential academic advising reference. Enable Anonymized Mode before sharing externally.')}
+              </p>
+            </div>
+            <DataFrame label={t('Students requiring follow-up')}>
+              <table className="w-full min-w-[560px] border-separate border-spacing-0 text-left text-[13px]">
                 <thead>
-                  <tr className="border-b border-rose-200 dark:border-rose-900/50">
-                    <th className="py-1.5 pr-3 font-semibold">Student ID</th>
-                    <th className="py-1.5 pr-3 font-semibold">Name</th>
-                    <th className="py-1.5 pr-3 font-semibold">CLOs Below Threshold (Latest)</th>
-                    <th className="py-1.5 font-semibold">Missing CLO Evidence</th>
+                  <tr>
+                    <th scope="col" className={TH}>{t('Student ID')}</th>
+                    <th scope="col" className={TH}>{t('Name')}</th>
+                    <th scope="col" className={TH}>{t('CLOs Below Threshold (Latest)')}</th>
+                    <th scope="col" className={cn(TH, 'text-right')}>{t('Missing CLO Evidence')}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-rose-100 dark:divide-rose-900/30">
+                <tbody>
                   {studentsWithGaps.map((s) => (
                     <tr key={s.studentUserId}>
-                      <td className="py-1.5 pr-3 font-mono">{s.studentId}</td>
-                      <td className="py-1.5 pr-3 font-medium">{s.fullName}</td>
-                      <td className="py-1.5 pr-3 text-rose-800 dark:text-rose-300">
-                        {s.gapClos.length > 0 ? s.gapClos.join(', ') : 'None recorded'}
+                      <td className={cn(TD, 'font-mono text-xs text-muted tabular-nums')}>{s.studentId}</td>
+                      <td className={cn(TD, 'font-medium text-ink')}>{s.fullName}</td>
+                      <td className={cn(TD, 'text-gap tabular-nums')}>
+                        {s.gapClos.length > 0 ? s.gapClos.join(', ') : t('None recorded')}
                       </td>
-                      <td className="py-1.5">{s.missingCount} / {course.clos.length} CLOs</td>
+                      <td className={cn(TD, 'text-right whitespace-nowrap text-ink tabular-nums')}>
+                        {t('{n} / {total} CLOs', { n: s.missingCount, total: course.clos.length })}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </div>
+            </DataFrame>
           </section>
         )}
-      </div>
+      </article>
     </div>
   );
 };
+
+/* ───────────────────────── Presentational helpers (report document) ───────────────────────── */
+
+const TH = 'border-b border-line bg-subtle px-3 py-2 text-xs font-semibold text-muted';
+const TD = 'border-b border-line px-3 py-2.5 align-top';
+
+function ReportSection({
+  id,
+  number,
+  title,
+  actions,
+  children,
+  className,
+}: {
+  id: string;
+  number: string;
+  title: React.ReactNode;
+  actions?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <section aria-labelledby={id} className={cn('print-break-inside-avoid min-w-0 space-y-4', className)}>
+      <div className="flex flex-col gap-2 border-b border-line pb-2.5 sm:flex-row sm:items-end sm:justify-between">
+        <h3 id={id} className="m-0 flex min-w-0 items-baseline gap-3 text-[15px] leading-6 font-semibold text-ink">
+          <span className="shrink-0 text-xs font-semibold text-accent-text tabular-nums">{number}</span>
+          <span className="min-w-0">{title}</span>
+        </h3>
+        {actions && <div className="no-print flex min-w-0 shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function ReportFigure({
+  label,
+  caption,
+  heightClass,
+  footer,
+  children,
+}: {
+  label: React.ReactNode;
+  caption: React.ReactNode;
+  heightClass: string;
+  footer?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <figure className="print-break-inside-avoid m-0 space-y-2">
+      <div className={cn('w-full min-w-0 rounded-control border border-line bg-surface p-3', heightClass)}>{children}</div>
+      {footer}
+      <figcaption className="text-xs leading-5 text-muted">
+        <span className="font-semibold text-ink">{label}</span> {caption}
+      </figcaption>
+    </figure>
+  );
+}
+
+function ReportMetric({
+  label,
+  value,
+  hint,
+  valueClassName,
+}: {
+  label: React.ReactNode;
+  value: React.ReactNode;
+  hint: React.ReactNode;
+  valueClassName?: string;
+}) {
+  return (
+    <div className="space-y-1 bg-surface p-4">
+      <dt className="text-xs font-medium text-muted">{label}</dt>
+      <dd className={cn('m-0 text-[26px] leading-none font-semibold tracking-tight text-ink tabular-nums', valueClassName)}>
+        {value}
+      </dd>
+      <dd className="m-0 text-[11.5px] leading-5 text-faint">{hint}</dd>
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
+  return (
+    <div className="bg-surface px-3 py-2">
+      <dt className="text-faint">{label}</dt>
+      <dd className="m-0 font-semibold text-ink tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
+function CommentaryList({ title, tone, items }: { title: React.ReactNode; tone: string; items: string[] }) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <h4 className={cn('m-0 text-xs font-semibold tracking-wide uppercase', tone)}>{title}</h4>
+      <ul className="m-0 list-disc space-y-1 pl-4 text-[13px] leading-6 text-ink">
+        {items.map((s, i) => (
+          <li key={i}>{s}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}

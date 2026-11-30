@@ -9,9 +9,11 @@ import {
   Copy,
   Eye,
   ExternalLink,
+  ListOrdered,
   Play,
   Plus,
   Presentation,
+  QrCode,
   RefreshCw,
   Square,
   StopCircle,
@@ -26,6 +28,10 @@ import type {
   PublicSessionState,
   SessionState,
 } from '../../types/domain';
+import { EmptyState, Overline, ProgressBar, SectionCard, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { useT } from '../../i18n/t';
 
 interface LiveClassroomPanelProps {
   session: ClassroomSession;
@@ -49,6 +55,44 @@ const STATE_LABELS: Record<SessionState, string> = {
   COMPLETED: 'Assessment Completed',
 };
 
+/** Stepper positions for the classroom state machine (purely presentational). */
+const STEPS: { key: SessionState; label: string }[] = [
+  { key: 'LOBBY', label: 'Lobby' },
+  { key: 'QUESTION_ACTIVE', label: 'Active' },
+  { key: 'QUESTION_CLOSED', label: 'Closed' },
+  { key: 'RESULTS', label: 'Released' },
+];
+
+function stepIndex(state: SessionState): number {
+  if (state === 'CREATED') return -1;
+  if (state === 'COMPLETED') return STEPS.length;
+  return STEPS.findIndex((s) => s.key === state);
+}
+
+function stateTone(state: SessionState) {
+  switch (state) {
+    case 'QUESTION_ACTIVE':
+      return 'attained' as const;
+    case 'QUESTION_CLOSED':
+      return 'partial' as const;
+    case 'RESULTS':
+      return 'accent' as const;
+    case 'LOBBY':
+      return 'formative' as const;
+    default:
+      return 'neutral' as const;
+  }
+}
+
+/** Presence from lastSeenAt: live within 60 s, idle within 5 min, otherwise away. */
+function presence(lastSeenAt: string): 'live' | 'idle' | 'away' {
+  const ms = Date.now() - new Date(lastSeenAt).getTime();
+  if (Number.isNaN(ms)) return 'away';
+  if (ms < 60_000) return 'live';
+  if (ms < 300_000) return 'idle';
+  return 'away';
+}
+
 export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
   session,
   publicState,
@@ -61,6 +105,7 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
   onNavigateTab,
   busyAction,
 }) => {
+  const t = useT();
   const [copied, setCopied] = useState(false);
 
   const joinUrl =
@@ -95,253 +140,244 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
   };
 
   const responseCount = publicState?.activeResponseCount ?? 0;
+  const current = stepIndex(session.state);
+  const busy = busyAction !== null;
 
   return (
     <div className="space-y-6">
-      {/* Top Control Header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
-          <div className="space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-              <span className="uppercase tracking-wider text-indigo-700 dark:text-indigo-400 font-semibold">
-                {STATE_LABELS[session.state]}
-              </span>
-              <span>·</span>
-              <span>{session.subject}</span>
-              <span>·</span>
-              <span>{session.topic}</span>
-              <span>·</span>
-              <span>{session.educationalLevel}</span>
-              {session.isDemo && (
-                <>
-                  <span>·</span>
-                  <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                    Interactive Demo Session
-                  </span>
-                </>
-              )}
+      {/* Control bar */}
+      <section className="rounded-card border border-line bg-surface shadow-raise">
+        <div className="flex flex-col gap-5 p-5 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0 space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Badge tone={stateTone(session.state)}>
+                {session.state === 'QUESTION_ACTIVE' && <span className="size-1.5 animate-pulse rounded-full bg-current" aria-hidden />}
+                {t(STATE_LABELS[session.state])}
+              </Badge>
+              {session.isDemo && <Badge tone="partial">{t('Interactive Demo Session')}</Badge>}
             </div>
-            <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-slate-50 tracking-tight">
-              {session.title}
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              {participants.length} joined participant{participants.length === 1 ? '' : 's'} ·{' '}
-              {questions.length} diagnostic question{questions.length === 1 ? '' : 's'} queued ·{' '}
-              {session.confidenceEnabled ? 'Confidence check enabled' : 'Confidence check off'}
+            <h2 className="m-0 text-xl leading-tight font-semibold tracking-tight text-ink sm:text-2xl">{session.title}</h2>
+            <p className="m-0 text-[13px] text-muted">
+              {session.subject} · {session.topic} · {session.educationalLevel}
+            </p>
+            <p className="m-0 text-[13px] text-faint">
+              {t('{n} participants', { n: participants.length })} · {t('{n} questions queued', { n: questions.length })} ·{' '}
+              {session.confidenceEnabled ? t('Confidence check enabled') : t('Confidence check off')}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => void onRefresh()}
-              disabled={busyAction !== null}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors"
-            >
-              <RefreshCw className="w-4 h-4" />
-              <span>Sync</span>
-            </button>
-
+          <div className="no-print flex shrink-0 flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => void onRefresh()} disabled={busy}>
+              <RefreshCw className="size-4" aria-hidden />
+              <span>{t('Sync')}</span>
+            </Button>
             <Link
               to={`/present/${session.id}`}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 rounded-lg transition-colors"
+              className="inline-flex h-8 items-center gap-2 rounded-control bg-subtle px-3 text-[13px] font-medium text-ink transition-colors hover:bg-active"
             >
-              <Presentation className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
-              <span>Presentation Mode</span>
+              <Presentation className="size-4 text-accent-text" aria-hidden />
+              <span>{t('Presentation Mode')}</span>
             </Link>
           </div>
         </div>
 
-        {/* Classroom State Machine Controls */}
-        <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-3">
+        {/* State stepper */}
+        <div className="border-t border-line px-5 py-4">
+          <ol className="m-0 grid list-none grid-cols-4 gap-2 p-0" aria-label={t('Classroom state')}>
+            {STEPS.map((step, i) => {
+              const done = i < current;
+              const isCurrent = i === current;
+              return (
+                <li key={step.key} className="min-w-0" aria-current={isCurrent ? 'step' : undefined}>
+                  <div
+                    className={cn(
+                      'h-1 rounded-full',
+                      done ? 'bg-accent' : isCurrent ? 'bg-accent' : 'bg-subtle',
+                      isCurrent && session.state === 'QUESTION_ACTIVE' && 'animate-pulse',
+                    )}
+                    aria-hidden
+                  />
+                  <div className="mt-2 flex items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold tabular-nums',
+                        done && 'bg-accent text-accent-fg',
+                        isCurrent && 'bg-accent-soft text-accent-text ring-1 ring-accent ring-inset',
+                        !done && !isCurrent && 'bg-subtle text-faint',
+                      )}
+                    >
+                      {done ? <Check className="size-3" aria-hidden /> : i + 1}
+                    </span>
+                    <span className={cn('truncate text-[13px] font-medium', isCurrent ? 'text-ink' : done ? 'text-muted' : 'text-faint')}>
+                      {t(step.label)}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+
+        {/* Primary actions per state */}
+        <div className="no-print flex flex-wrap items-center gap-2 border-t border-line bg-subtle/40 px-5 py-3.5">
           {session.state === 'CREATED' && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onTransition('LOBBY')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Play className="w-4 h-4" />
-              <span>Open Classroom Lobby</span>
-            </button>
+            <Button variant="primary" disabled={busy} onClick={() => void onTransition('LOBBY')}>
+              <Play className="size-4" aria-hidden />
+              <span>{t('Open Classroom Lobby')}</span>
+            </Button>
           )}
 
           {(session.state === 'LOBBY' || session.state === 'CREATED') && (
-            <button
-              type="button"
-              disabled={busyAction !== null || !firstApprovedQuestion}
+            <Button
+              variant={session.state === 'LOBBY' ? 'primary' : 'outline'}
+              disabled={busy || !firstApprovedQuestion}
               onClick={() =>
                 firstApprovedQuestion &&
                 void onTransition('QUESTION_ACTIVE', firstApprovedQuestion.id)
               }
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-50"
             >
-              <Play className="w-4 h-4" />
-              <span>Publish First Question</span>
-            </button>
+              <Play className="size-4" aria-hidden />
+              <span>{t('Publish First Question')}</span>
+            </Button>
           )}
 
           {session.state === 'QUESTION_ACTIVE' && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onTransition('QUESTION_CLOSED')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-amber-600 hover:bg-amber-700 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Square className="w-4 h-4" />
+            <Button variant="primary" disabled={busy} onClick={() => void onTransition('QUESTION_CLOSED')}>
+              <Square className="size-4" aria-hidden />
               <span>Close Submissions</span>
-            </button>
+            </Button>
           )}
 
           {session.state === 'QUESTION_CLOSED' && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onTransition('RESULTS')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Eye className="w-4 h-4" />
+            <Button variant="primary" disabled={busy} onClick={() => void onTransition('RESULTS')}>
+              <Eye className="size-4" aria-hidden />
               <span>Release Class Results</span>
-            </button>
+            </Button>
           )}
 
           {(session.state === 'RESULTS' || session.state === 'QUESTION_CLOSED') &&
             nextApprovedQuestion && (
-              <button
-                type="button"
-                disabled={busyAction !== null}
+              <Button
+                variant={session.state === 'RESULTS' ? 'primary' : 'outline'}
+                disabled={busy}
                 onClick={() => void onTransition('QUESTION_ACTIVE', nextApprovedQuestion.id)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-50"
               >
-                <Play className="w-4 h-4" />
-                <span>Publish Next Question</span>
-              </button>
+                <Play className="size-4" aria-hidden />
+                <span>{t('Publish Next Question')}</span>
+              </Button>
             )}
 
           {session.state !== 'COMPLETED' && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onTransition('COMPLETED')}
-              className="inline-flex items-center gap-2 px-3.5 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <StopCircle className="w-4 h-4" />
-              <span>End Assessment</span>
-            </button>
+            <Button variant="ghost" className="sm:ml-auto" disabled={busy} onClick={() => void onTransition('COMPLETED')}>
+              <StopCircle className="size-4" aria-hidden />
+              <span>{t('End Assessment')}</span>
+            </Button>
           )}
 
           {session.state === 'COMPLETED' && (
-            <button
-              type="button"
-              disabled={busyAction !== null}
-              onClick={() => void onTransition('LOBBY')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-50"
-            >
-              <Play className="w-4 h-4" />
-              <span>Reopen Lobby</span>
-            </button>
+            <Button variant="primary" disabled={busy} onClick={() => void onTransition('LOBBY')}>
+              <Play className="size-4" aria-hidden />
+              <span>{t('Reopen Lobby')}</span>
+            </Button>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* Main 2-Column Live Grid: Join Info + Active Question / Queue */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Left Column: QR Join & Participants */}
-        <div className="lg:col-span-4 space-y-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Student Join Access
-            </h3>
-            <div className="mt-4 flex flex-col items-center text-center">
-              <div className="p-3 bg-white rounded-xl border border-slate-200">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left: QR + participants */}
+        <div className="space-y-6 lg:col-span-4">
+          <SectionCard title={t('Student Join Access')} actions={<QrCode className="size-4 text-faint" aria-hidden />}>
+            <div className="flex flex-col items-center text-center">
+              <div className="rounded-card border border-line bg-white p-3">
                 <QRCodeSVG value={joinUrl} size={156} level="M" includeMargin={false} />
               </div>
-              <p className="mt-4 text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Classroom Code
-              </p>
-              <p className="mt-1 font-mono text-3xl font-bold tracking-[0.2em] text-indigo-700 dark:text-indigo-400 tabular-nums">
-                {session.code}
-              </p>
-              <div className="mt-4 w-full flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyLink()}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copied ? 'Join Link Copied' : 'Copy Join Link'}</span>
-                </button>
+              <Overline className="mt-4">{t('Classroom Code')}</Overline>
+              <p className="m-0 mt-1 font-mono text-3xl font-bold tracking-[0.2em] text-accent-text tabular-nums">{session.code}</p>
+              <div className="no-print mt-4 flex w-full items-center gap-2">
+                <Button variant="secondary" size="sm" className="flex-1" onClick={() => void handleCopyLink()}>
+                  {copied ? <Check className="size-3.5 text-attained" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+                  <span>{copied ? t('Join Link Copied') : t('Copy Join Link')}</span>
+                </Button>
                 <Link
                   to={`/join/${session.code}`}
-                  className="inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors"
+                  className="inline-flex h-8 items-center justify-center gap-1 rounded-control border border-line bg-surface px-3 text-[13px] font-medium text-accent-text transition-colors hover:bg-hover"
                 >
-                  <span>Test Join</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>{t('Test Join')}</span>
+                  <ExternalLink className="size-3.5" aria-hidden />
                 </Link>
               </div>
             </div>
-          </div>
+          </SectionCard>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Joined Participants
-              </h3>
-              <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums flex items-center gap-1.5">
-                <Users className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+          <SectionCard
+            title={t('Joined Participants')}
+            padded={false}
+            actions={
+              <span className="flex items-center gap-1.5 text-sm font-semibold text-ink tabular-nums">
+                <Users className="size-4 text-muted" aria-hidden />
                 {participants.length}
               </span>
-            </div>
-
+            }
+          >
             {participants.length === 0 ? (
-              <p className="mt-4 text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-                No live students have joined yet. Share the QR code or enter code{' '}
-                <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                  {session.code}
-                </span>{' '}
-                on any phone or laptop — no student login required.
+              <p className="m-0 p-5 text-sm leading-6 text-muted">
+                {t('No live students have joined yet. Share the QR code or enter code')}{' '}
+                <span className="font-mono font-semibold text-ink">{session.code}</span>{' '}
+                {t('on any phone or laptop — no student login required.')}
               </p>
             ) : (
-              <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">
-                {participants.map((p) => (
-                  <li key={p.id} className="py-2 flex items-center justify-between text-sm">
-                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
-                      {p.displayName}
-                    </span>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                      {new Date(p.joinedAt).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </li>
-                ))}
+              <ul className="scroll-thin m-0 max-h-72 list-none divide-y divide-line overflow-y-auto p-0">
+                {participants.map((p) => {
+                  const status = presence(p.lastSeenAt);
+                  return (
+                    <li key={p.id} className="flex items-center gap-3 px-5 py-2.5 text-sm">
+                      <span
+                        className={cn(
+                          'size-2 shrink-0 rounded-full',
+                          status === 'live' ? 'bg-attained' : status === 'idle' ? 'bg-partial' : 'bg-line-strong',
+                        )}
+                        role="img"
+                        aria-label={status === 'live' ? t('Online') : status === 'idle' ? t('Idle') : t('Away')}
+                      />
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{p.displayName}</span>
+                      {p.isSynthetic && <Badge size="sm" tone="neutral">{t('Demo')}</Badge>}
+                      <span className="text-xs text-faint tabular-nums">
+                        {new Date(p.joinedAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
-          </div>
+          </SectionCard>
         </div>
 
-        {/* Right Column: Active Question Monitor & Question Queue */}
-        <div className="lg:col-span-8 space-y-6">
-          {/* Live Active Question Status */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Active Question Monitor
-              </h3>
-              {activeQuestion && (
-                <span className="text-sm font-semibold text-indigo-700 dark:text-indigo-400 tabular-nums">
-                  {responseCount} / {participants.length} responses received
-                </span>
-              )}
-            </div>
-
+        {/* Right: live monitor + queue */}
+        <div className="space-y-6 lg:col-span-8">
+          <SectionCard
+            title={t('Active Question Monitor')}
+            actions={
+              activeQuestion && (
+                <Badge tone="accent" className="tabular-nums">
+                  {t('{n} / {total} responses received', { n: responseCount, total: participants.length })}
+                </Badge>
+              )
+            }
+          >
             {activeQuestion ? (
-              <div className="mt-4 space-y-4">
-                <div className="text-lg font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
+              <div className="space-y-4">
+                <ProgressBar
+                  value={responseCount}
+                  max={Math.max(participants.length, 1)}
+                  label={t('Response progress')}
+                />
+                <div className="text-[17px] leading-7 font-medium text-ink">
                   <MathText text={activeQuestion.text} />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {activeQuestion.options.map((opt, idx) => {
                     const count = publicState?.releasedSummary?.optionCounts[opt.id];
                     const total = publicState?.releasedSummary?.totalResponses ?? 0;
@@ -350,33 +386,49 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
                     return (
                       <div
                         key={opt.id}
-                        className={`p-3 rounded-lg border text-sm ${
-                          opt.isCorrect
-                            ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/30'
-                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
-                        }`}
+                        className={cn(
+                          'rounded-control border p-3 text-sm',
+                          opt.isCorrect ? 'border-attained/30 bg-attained-soft' : 'border-line bg-subtle/50',
+                        )}
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-start gap-2">
-                            <span className="font-mono text-xs font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
-                              {String.fromCharCode(65 + idx)}.
+                          <div className="flex min-w-0 items-start gap-2">
+                            <span
+                              className={cn(
+                                'flex size-5 shrink-0 items-center justify-center rounded-[6px] font-mono text-[11px] font-semibold',
+                                opt.isCorrect ? 'bg-attained text-accent-fg' : 'bg-surface text-muted ring-1 ring-line ring-inset',
+                              )}
+                            >
+                              {String.fromCharCode(65 + idx)}
                             </span>
-                            <span className="text-slate-900 dark:text-slate-100 font-medium">
+                            <span className="min-w-0 font-medium text-ink">
                               <MathText text={opt.text} />
                             </span>
                           </div>
                           {pct !== null && (
-                            <span className="text-xs font-semibold tabular-nums text-slate-700 dark:text-slate-200 shrink-0">
+                            <span className="shrink-0 text-xs font-semibold text-ink tabular-nums">
                               {count} ({pct}%)
                             </span>
                           )}
                         </div>
-                        <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                          {opt.isCorrect
-                            ? 'Correct answer'
-                            : opt.misconceptionId
-                              ? `Diagnostic tag: ${opt.misconceptionId}`
-                              : 'Non-diagnostic distractor'}
+                        {pct !== null && (
+                          <ProgressBar
+                            className="mt-2.5"
+                            value={pct}
+                            tone={opt.isCorrect ? 'attained' : opt.misconceptionId ? 'gap' : 'accent'}
+                            label={t('Option {letter} share', { letter: String.fromCharCode(65 + idx) })}
+                          />
+                        )}
+                        <p className="m-0 mt-2 text-xs text-muted">
+                          {opt.isCorrect ? (
+                            t('Correct answer')
+                          ) : opt.misconceptionId ? (
+                            <>
+                              {t('Diagnostic tag')}: <span className="font-mono text-accent-text">{opt.misconceptionId}</span>
+                            </>
+                          ) : (
+                            t('Non-diagnostic distractor')
+                          )}
                         </p>
                       </div>
                     );
@@ -384,161 +436,137 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
                 </div>
               </div>
             ) : (
-              <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
-                No question is currently active. Click <strong>Publish</strong> on any approved
-                question in the queue below to send it to all connected student devices in real time.
+              <p className="m-0 text-sm leading-6 text-muted">
+                {t('No question is currently active. Click Publish on any approved question in the queue below to send it to all connected student devices in real time.')}
               </p>
             )}
-          </div>
+          </SectionCard>
 
-          {/* Ordered Question Queue */}
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                  Diagnostic Question Queue
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Only teacher-approved questions can be published live to students.
-                </p>
+          <SectionCard
+            title={t('Diagnostic Question Queue')}
+            description={t('Only teacher-approved questions can be published live to students.')}
+            padded={false}
+            actions={
+              <div className="no-print flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => onNavigateTab('create')}>
+                  <Plus className="size-3.5" aria-hidden />
+                  <span>{t('Create Question')}</span>
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => onNavigateTab('bank')}>
+                  <span>{t('Add from Bank')}</span>
+                </Button>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('create')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-indigo-700 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 rounded-lg transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Create Question</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('bank')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                >
-                  <span>Add from Bank</span>
-                </button>
-              </div>
-            </div>
-
+            }
+          >
             {questions.length === 0 ? (
-              <div className="mt-6 py-8 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-lg">
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  This session does not have any diagnostic questions yet.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigateTab('create')}
-                  className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Add Your First Diagnostic Question</span>
-                </button>
+              <div className="p-5">
+                <EmptyState
+                  icon={<ListOrdered />}
+                  title={t('This session does not have any diagnostic questions yet.')}
+                  action={
+                    <Button variant="primary" onClick={() => onNavigateTab('create')}>
+                      <Plus className="size-4" aria-hidden />
+                      <span>{t('Add Your First Diagnostic Question')}</span>
+                    </Button>
+                  }
+                />
               </div>
             ) : (
-              <div className="mt-4 divide-y divide-slate-200 dark:divide-slate-800">
+              <ol className="m-0 list-none divide-y divide-line p-0">
                 {questions.map((q, idx) => {
                   const isCurrent = session.activeQuestionId === q.id;
                   return (
-                    <div
+                    <li
                       key={q.id}
-                      className="py-4 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4"
+                      className={cn(
+                        'flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between',
+                        isCurrent && 'bg-accent-soft/40',
+                      )}
                     >
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                          <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                            Q{idx + 1}
-                          </span>
-                          <span>·</span>
-                          <span>{q.difficulty}</span>
-                          <span>·</span>
-                          <span>{q.sourceType.replace('_', ' ')}</span>
-                          {q.isVerification && (
-                            <>
-                              <span>·</span>
-                              <span className="text-teal-700 dark:text-teal-400 font-semibold">
-                                Verification Check
-                              </span>
-                            </>
+                      <div className="flex min-w-0 gap-3">
+                        <span
+                          className={cn(
+                            'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] font-mono text-xs font-semibold tabular-nums',
+                            isCurrent ? 'bg-accent text-accent-fg' : 'bg-subtle text-muted',
                           )}
-                          {isCurrent && (
-                            <>
-                              <span>·</span>
-                              <span className="text-indigo-700 dark:text-indigo-400 font-semibold">
-                                Active on Student Devices
-                              </span>
-                            </>
-                          )}
+                        >
+                          Q{idx + 1}
+                        </span>
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge size="sm" tone="neutral" className="capitalize">{q.difficulty}</Badge>
+                            <Badge size="sm" tone="neutral" className="capitalize">{q.sourceType.replace('_', ' ')}</Badge>
+                            {q.isVerification && <Badge size="sm" tone="formative">{t('Verification Check')}</Badge>}
+                            {isCurrent && <Badge size="sm" tone="accent">{t('Active on Student Devices')}</Badge>}
+                          </div>
+                          <div className="text-sm leading-6 font-medium text-ink">
+                            <MathText text={q.text} />
+                          </div>
+                          <p className="m-0 text-xs text-muted">
+                            <span className="text-faint">{t('Objective')}:</span> {q.learningObjective}
+                          </p>
                         </div>
-                        <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                          <MathText text={q.text} />
-                        </div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Objective: {q.learningObjective}
-                        </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
+                      <div className="no-print flex shrink-0 flex-wrap items-center gap-1.5 pl-10 sm:pl-0">
+                        <Button
+                          size="sm"
+                          variant="outline"
                           onClick={() => void onToggleApproveQuestion(q)}
-                          disabled={busyAction !== null}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-                            q.approved
-                              ? 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/40'
-                              : 'border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40'
-                          }`}
+                          disabled={busy}
+                          className={q.approved ? 'text-attained' : 'text-partial'}
                         >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{q.approved ? 'Approved' : 'Approve Draft'}</span>
-                        </button>
+                          <CheckCircle2 className="size-3.5" aria-hidden />
+                          <span>{q.approved ? t('Approved') : t('Approve Draft')}</span>
+                        </Button>
 
-                        <button
-                          type="button"
-                          disabled={!q.approved || busyAction !== null}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={!q.approved || busy}
                           onClick={() => void onTransition('QUESTION_ACTIVE', q.id)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors disabled:opacity-40"
                         >
-                          <Play className="w-3.5 h-3.5" />
-                          <span>{isCurrent && session.state === 'QUESTION_ACTIVE' ? 'Republish' : 'Publish'}</span>
-                        </button>
+                          <Play className="size-3.5" aria-hidden />
+                          <span>{isCurrent && session.state === 'QUESTION_ACTIVE' ? t('Republish') : t('Publish')}</span>
+                        </Button>
 
-                        <button
-                          type="button"
-                          aria-label={`Move question ${idx + 1} up`}
-                          disabled={idx === 0 || busyAction !== null}
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t('Move question {n} up', { n: idx + 1 })}
+                          disabled={idx === 0 || busy}
                           onClick={() => void moveQuestion(idx, -1)}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 rounded"
                         >
-                          <ArrowUp className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Move question ${idx + 1} down`}
-                          disabled={idx === questions.length - 1 || busyAction !== null}
+                          <ArrowUp />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t('Move question {n} down', { n: idx + 1 })}
+                          disabled={idx === questions.length - 1 || busy}
                           onClick={() => void moveQuestion(idx, 1)}
-                          className="p-1.5 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 disabled:opacity-30 rounded"
                         >
-                          <ArrowDown className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Remove question ${idx + 1}`}
+                          <ArrowDown />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          className="hover:text-gap"
+                          aria-label={t('Remove question {n}', { n: idx + 1 })}
                           disabled={isCurrent && session.state === 'QUESTION_ACTIVE'}
                           onClick={() =>
                             void onReorderOrDelete('delete', { questionId: q.id })
                           }
-                          className="p-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-30 rounded"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                          <Trash2 />
+                        </Button>
                       </div>
-                    </div>
+                    </li>
                   );
                 })}
-              </div>
+              </ol>
             )}
-          </div>
+          </SectionCard>
         </div>
       </div>
     </div>

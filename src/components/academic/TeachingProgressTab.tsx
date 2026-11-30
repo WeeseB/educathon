@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { Calendar, CheckCircle2, Clock, Info } from 'lucide-react';
+import { CalendarRange, CheckCircle2, Clock, FileCheck2, Info } from 'lucide-react';
+import { Callout, DataFrame, Overline, ProgressBar, SectionCard, SelectField, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { Tabs } from '../../design/ui/Tabs';
+import { useT } from '../../i18n/t';
 import type {
   ChapterStatus,
   CourseAnalyticsSnapshot,
@@ -24,6 +29,7 @@ export const TeachingProgressTab: React.FC<TeachingProgressTabProps> = ({
   analytics,
   onUpdateCourse,
 }) => {
+  const t = useT();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -77,181 +83,246 @@ export const TeachingProgressTab: React.FC<TeachingProgressTabProps> = ({
   };
 
   const weeks = Array.from({ length: course.totalWeeks }, (_, i) => i + 1);
+  const cloCode = (id: string) => course.clos.find((c) => c.id === id)?.code ?? id;
+  const coveragePct = (analytics.completedChaptersTotal / Math.max(1, analytics.totalChapters)) * 100;
+  const gridCols = { gridTemplateColumns: `repeat(${course.totalWeeks}, minmax(44px, 1fr))` };
+
+  const statusLabel = (st: ChapterStatus) =>
+    st === 'not_started' ? t('Not Recorded') : st === 'in_progress' ? t('In Progress') : t('Completed');
 
   return (
     <div className="space-y-6">
-      {/* Unobtrusive Progression Header */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
-            <Calendar className="w-4 h-4" />
-            Semester Teaching Timeline ({course.totalWeeks} Weeks)
+      {/* Summary */}
+      <div className="grid gap-4 lg:grid-cols-[1fr_auto]">
+        <div className="rounded-card border border-line bg-surface p-5 shadow-raise">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="space-y-1.5">
+              <Overline className="flex items-center gap-1.5">
+                <CalendarRange className="size-3.5" aria-hidden />
+                {t('Semester Teaching Timeline ({n} Weeks)', { n: course.totalWeeks })}
+              </Overline>
+              <p className="m-0 text-sm leading-6 text-ink">
+                {t('By the end of Week {w}, {s} chapter blocks are scheduled; {c} have been marked complete.', {
+                  w: course.currentWeek,
+                  s: analytics.scheduledChaptersByCurrentWeek,
+                  c: analytics.completedChaptersByCurrentWeek,
+                })}
+              </p>
+            </div>
+            <label className="flex shrink-0 items-center gap-2">
+              <span className="text-[13px] font-medium text-muted">{t('Current Academic Week')}</span>
+              <SelectField value={course.currentWeek} onChange={(e) => void updateCurrentWeek(Number(e.target.value))}>
+                {weeks.map((w) => (
+                  <option key={w} value={w}>
+                    {t('Week {n}', { n: w })}
+                  </option>
+                ))}
+              </SelectField>
+            </label>
           </div>
-          <p className="text-sm text-slate-800 dark:text-slate-200">
-            By the end of <strong>Week {course.currentWeek}</strong>,{' '}
-            <strong>{analytics.scheduledChaptersByCurrentWeek}</strong> chapter blocks are scheduled
-            for completion. <strong>{analytics.completedChaptersByCurrentWeek}</strong> have been
-            marked complete.
-          </p>
-          <p className="text-xs text-slate-500 flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5 shrink-0" />
-            Unmarked chapters show &ldquo;Completion not recorded&rdquo;—never assumed untaught or
-            auto-completed by elapsed time. Teaching a chapter does not prove CLO attainment.
-          </p>
+          <div className="mt-4 space-y-1.5">
+            <div className="flex justify-between text-xs">
+              <span className="font-medium text-muted">{t('Chapters marked complete')}</span>
+              <span className="text-faint tabular-nums">
+                {analytics.completedChaptersTotal}/{analytics.totalChapters}
+              </span>
+            </div>
+            <ProgressBar value={coveragePct} tone="attained" label={t('Chapters marked complete')} />
+          </div>
         </div>
-
-        <div className="flex items-center gap-3 shrink-0">
-          <label className="text-xs font-semibold text-slate-600 dark:text-slate-400">
-            Current Academic Week:
-          </label>
-          <select
-            value={course.currentWeek}
-            onChange={(e) => void updateCurrentWeek(Number(e.target.value))}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm"
-          >
-            {weeks.map((w) => (
-              <option key={w} value={w}>
-                Week {w}
-              </option>
-            ))}
-          </select>
-        </div>
+        <Callout tone="neutral" icon={<Info />} className="lg:max-w-sm">
+          {t('Unmarked chapters show “Completion not recorded” — never assumed untaught or auto-completed by elapsed time. Teaching a chapter does not prove CLO attainment.')}
+        </Callout>
       </div>
 
-      {/* Visual Week Bar */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 overflow-x-auto">
-        <div className="grid grid-cols-15 min-w-[680px] gap-1.5">
-          {weeks.map((w) => {
-            const isCurrent = w === course.currentWeek;
-            const hasAssessment = assessments.some((a) => a.academicWeek === w);
-            const isPast = w < course.currentWeek;
-            return (
-              <button
-                key={w}
-                type="button"
-                onClick={() => void updateCurrentWeek(w)}
-                className={`p-2 rounded-lg text-center border text-xs cursor-pointer transition-colors ${
-                  isCurrent
-                    ? 'bg-[#1E1B4B] text-white border-[#1E1B4B] dark:bg-indigo-600'
-                    : isPast
-                      ? 'bg-teal-50/70 dark:bg-teal-950/30 border-teal-200 dark:border-teal-900 text-teal-900 dark:text-teal-200'
-                      : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                <div className="font-mono font-bold">W{w}</div>
-                {hasAssessment && (
-                  <div className="mt-1 text-[10px] font-semibold truncate text-amber-600 dark:text-amber-400">
-                    Exam
+      {/* Semester timeline (Kanban timeline-view pattern) */}
+      <SectionCard
+        title={t('Semester timeline')}
+        description={t('Select a week to set the current teaching week.')}
+        actions={
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+            <LegendDot className="bg-attained" label={t('Completed')} />
+            <LegendDot className="bg-accent" label={t('In Progress')} />
+            <LegendDot className="bg-line-strong" label={t('Not Recorded')} />
+            <LegendDot className="bg-partial" label={t('Assessment')} />
+          </div>
+        }
+        padded={false}
+      >
+        <DataFrame className="rounded-none border-0" label={t('Semester timeline')}>
+          <div className="min-w-[760px] p-4">
+            {/* Week header */}
+            <div className="grid gap-1" style={gridCols}>
+              {weeks.map((w) => {
+                const isCurrent = w === course.currentWeek;
+                const isPast = w < course.currentWeek;
+                return (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => void updateCurrentWeek(w)}
+                    aria-pressed={isCurrent}
+                    aria-label={t('Set current week to {n}', { n: w })}
+                    className={cn(
+                      'h-9 rounded-[8px] text-xs font-semibold tabular-nums transition-colors',
+                      isCurrent ? 'bg-accent text-accent-fg shadow-raise' : isPast ? 'bg-subtle text-muted hover:bg-active' : 'text-faint hover:bg-hover',
+                    )}
+                  >
+                    {t('W{n}', { n: w })}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Assessment markers */}
+            <div className="mt-1 grid gap-1" style={gridCols}>
+              {weeks.map((w) => {
+                const due = assessments.filter((a) => a.academicWeek === w);
+                return (
+                  <div key={w} className="flex h-6 items-center justify-center">
+                    {due.length > 0 && (
+                      <span
+                        title={due.map((a) => a.name).join(', ')}
+                        className="inline-flex h-5 max-w-full items-center gap-1 truncate rounded-full bg-partial-soft px-1.5 text-[10px] font-semibold text-partial"
+                      >
+                        <FileCheck2 className="size-3 shrink-0" aria-hidden />
+                        {t('Exam')}
+                      </span>
+                    )}
                   </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                );
+              })}
+            </div>
 
-      {/* Chapter Completion List with Bulk Action */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-          <h3 className="font-display font-bold text-sm">
-            Chapters & Weekly Teaching Units ({analytics.completedChaptersTotal}/
-            {analytics.totalChapters} marked complete)
-          </h3>
-          {selectedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => void bulkMarkCompleted()}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              Mark {selectedIds.length} Selected Complete
-            </button>
-          )}
-        </div>
+            {/* Chapter bars */}
+            <div className="relative mt-2 space-y-1.5">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 w-px bg-accent/40"
+                style={{ left: `calc(${((course.currentWeek - 0.5) / course.totalWeeks) * 100}%)` }}
+              />
+              {course.chapters.map((ch) => (
+                <div key={ch.id} className="grid gap-1" style={gridCols}>
+                  <div
+                    title={`${ch.chapterNumber} — ${ch.title}`}
+                    style={{ gridColumn: `${Math.max(1, ch.startWeek)} / ${Math.min(course.totalWeeks, ch.endWeek) + 1}` }}
+                    className={cn(
+                      'flex h-8 min-w-0 items-center gap-1.5 rounded-[8px] px-2.5 text-xs font-medium',
+                      ch.status === 'completed'
+                        ? 'bg-attained-soft text-attained ring-1 ring-attained/20 ring-inset'
+                        : ch.status === 'in_progress'
+                          ? 'bg-accent-soft text-accent-text ring-1 ring-accent/20 ring-inset'
+                          : ch.endWeek < course.currentWeek
+                            ? 'bg-[repeating-linear-gradient(135deg,var(--ui-partial-soft)_0_6px,transparent_6px_12px)] text-partial ring-1 ring-partial/25 ring-inset'
+                            : 'bg-subtle text-muted ring-1 ring-line ring-inset',
+                    )}
+                  >
+                    {ch.status === 'completed' && <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />}
+                    <span className="truncate">
+                      {ch.chapterNumber} · {ch.title}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </DataFrame>
+      </SectionCard>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+      {/* Chapter checklist */}
+      <SectionCard
+        title={t('Chapters & Weekly Teaching Units')}
+        description={t('{c}/{n} marked complete', { c: analytics.completedChaptersTotal, n: analytics.totalChapters })}
+        actions={
+          selectedIds.length > 0 && (
+            <Button variant="primary" size="sm" onClick={() => void bulkMarkCompleted()} disabled={saving}>
+              <CheckCircle2 aria-hidden />
+              {t('Mark {n} Selected Complete', { n: selectedIds.length })}
+            </Button>
+          )
+        }
+        padded={false}
+      >
+        <ul className="m-0 list-none divide-y divide-line p-0">
           {course.chapters.map((ch) => {
             const isPastNotRecorded = ch.endWeek < course.currentWeek && ch.status === 'not_started';
             const checked = selectedIds.includes(ch.id);
-            const weekAssessments = assessments.filter(
-              (a) => a.academicWeek >= ch.startWeek && a.academicWeek <= ch.endWeek
-            );
+            const weekAssessments = assessments.filter((a) => a.academicWeek >= ch.startWeek && a.academicWeek <= ch.endWeek);
             return (
-              <div
-                key={ch.id}
-                className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-4"
-              >
-                <div className="flex items-start gap-3">
+              <li key={ch.id} className={cn('flex flex-col gap-4 px-5 py-4 lg:flex-row lg:items-center lg:justify-between', checked && 'bg-accent-soft/60')}>
+                <div className="flex min-w-0 items-start gap-3">
                   <input
                     type="checkbox"
                     checked={checked}
-                    onChange={(e) =>
-                      setSelectedIds((prev) =>
-                        e.target.checked ? [...prev, ch.id] : prev.filter((id) => id !== ch.id)
-                      )
-                    }
-                    className="mt-1 cursor-pointer"
+                    onChange={(e) => setSelectedIds((prev) => (e.target.checked ? [...prev, ch.id] : prev.filter((id) => id !== ch.id)))}
+                    className="mt-1 size-4 shrink-0 cursor-pointer accent-[var(--ui-accent)]"
                     aria-label={`Select ${ch.chapterNumber}`}
                   />
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300">
-                        Weeks {ch.startWeek}–{ch.endWeek}
-                      </span>
-                      <span className="font-semibold text-sm text-slate-900 dark:text-white">
+                  <div className="min-w-0 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone="neutral" className="tabular-nums">
+                        {t('Weeks {a}–{b}', { a: ch.startWeek, b: ch.endWeek })}
+                      </Badge>
+                      <span className="text-sm font-semibold text-ink">
                         {ch.chapterNumber}: {ch.title}
                       </span>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span>CLOs: {ch.cloIds.join(', ') || 'None'}</span>
-                      {ch.teachingMethods.length > 0 && (
-                        <span>• Methods: {ch.teachingMethods.join(', ')}</span>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                      {ch.cloIds.length === 0 ? (
+                        <span className="text-faint">{t('No CLOs linked')}</span>
+                      ) : (
+                        ch.cloIds.map((id) => (
+                          <Badge key={id} size="sm" tone="accent">
+                            {cloCode(id)}
+                          </Badge>
+                        ))
                       )}
-                      {isPastNotRecorded && (
-                        <span className="text-amber-700 dark:text-amber-400 font-medium inline-flex items-center gap-1">
-                          <Clock className="w-3 h-3" /> Completion not recorded
-                        </span>
-                      )}
+                      {ch.teachingMethods.length > 0 && <span className="ml-1 text-faint">· {ch.teachingMethods.join(', ')}</span>}
                     </div>
-                    {weekAssessments.length > 0 && (
-                      <div className="text-xs text-indigo-700 dark:text-indigo-400 font-medium">
-                        Scheduled assessment in block: {weekAssessments.map((a) => a.name).join('; ')}
+                    {(isPastNotRecorded || weekAssessments.length > 0) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {isPastNotRecorded && (
+                          <Badge tone="partial">
+                            <Clock aria-hidden /> {t('Completion not recorded')}
+                          </Badge>
+                        )}
+                        {weekAssessments.length > 0 && (
+                          <Badge tone="info">
+                            <FileCheck2 aria-hidden />
+                            {t('Assessment in block')}: {weekAssessments.map((a) => a.name).join('; ')}
+                          </Badge>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {(['not_started', 'in_progress', 'completed'] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      disabled={saving}
-                      onClick={() => void setChapterStatus(ch.id, st)}
-                      className={`px-2.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-                        ch.status === st
-                          ? st === 'completed'
-                            ? 'bg-teal-600 text-white'
-                            : st === 'in_progress'
-                              ? 'bg-indigo-700 text-white'
-                              : 'bg-slate-700 text-white'
-                          : 'border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {st === 'not_started'
-                        ? 'Not Recorded'
-                        : st === 'in_progress'
-                          ? 'In Progress'
-                          : 'Completed'}
-                    </button>
-                  ))}
+                <div className="shrink-0">
+                  <Tabs
+                    variant="segmented"
+                    size="sm"
+                    label={t('Status for {ch}', { ch: ch.chapterNumber })}
+                    value={ch.status}
+                    onChange={(st) => {
+                      if (!saving && st !== ch.status) void setChapterStatus(ch.id, st);
+                    }}
+                    items={(['not_started', 'in_progress', 'completed'] as const).map((st) => ({ value: st, label: statusLabel(st) }))}
+                  />
                 </div>
-              </div>
+              </li>
             );
           })}
-        </div>
-      </div>
+        </ul>
+      </SectionCard>
     </div>
   );
 };
+
+function LegendDot({ className, label }: { className: string; label: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className={cn('size-2.5 rounded-full', className)} />
+      {label}
+    </span>
+  );
+}

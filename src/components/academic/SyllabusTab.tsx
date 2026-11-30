@@ -1,13 +1,19 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  BadgeCheck,
   Check,
   CheckCircle2,
   ExternalLink,
   FileText,
   Info,
   Save,
+  Undo2,
 } from 'lucide-react';
+import { DataFrame, Overline, SectionCard, cn } from '../../design/components';
+import { Badge } from '../../design/ui/Badge';
+import { Button } from '../../design/ui/Button';
+import { useT } from '../../i18n/t';
 import type { CloPloAlignment, CourseRecord } from '../../types/academic';
 
 interface SyllabusTabProps {
@@ -20,6 +26,7 @@ interface SyllabusTabProps {
 }
 
 export const SyllabusTab: React.FC<SyllabusTabProps> = ({ course, onUpdateCourse }) => {
+  const t = useT();
   const [alignments, setAlignments] = useState<CloPloAlignment[]>(course.cloPloAlignments);
   const [dirtyMatrix, setDirtyMatrix] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -74,298 +81,341 @@ export const SyllabusTab: React.FC<SyllabusTabProps> = ({ course, onUpdateCourse
     );
   };
 
+  const discardMatrix = () => {
+    setAlignments(course.cloPloAlignments);
+    setDirtyMatrix(false);
+  };
+
+  const isAligned = (cloId: string, poId: string) =>
+    alignments.some((a) => a.cloId === cloId && a.programmeOutcomeId === poId && a.approved);
+  const openFlags = activeVer?.inconsistencies.filter((i) => !i.resolved).length ?? 0;
+
   return (
     <div className="space-y-6">
-      {/* Source Syllabus Document & Provenance */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="flex items-center gap-2">
-            <FileText className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
-            <h3 className="font-display font-bold text-base">
-              Approved Syllabus v{course.activeSyllabusVersion}
-            </h3>
-            <span className="text-xs px-2 py-0.5 rounded bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 font-medium">
-              {activeVer?.status === 'approved' ? 'Professor Approved' : 'Draft'}
-            </span>
+      {/* Source syllabus & provenance */}
+      <div className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5 shadow-raise sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-4">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-[12px] bg-accent-soft text-accent-text">
+            <FileText className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 text-base font-semibold text-ink">
+                {t('Approved Syllabus v{n}', { n: course.activeSyllabusVersion })}
+              </h2>
+              <Badge tone={activeVer?.status === 'approved' ? 'attained' : 'partial'}>
+                {activeVer?.status === 'approved' ? <BadgeCheck aria-hidden /> : null}
+                {activeVer?.status === 'approved' ? t('Professor Approved') : t('Draft')}
+              </Badge>
+            </div>
+            <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
+              <div className="flex gap-1.5">
+                <dt className="text-faint">{t('Source')}</dt>
+                <dd className="m-0">{docRef ? docRef.fileName : t('Manual syllabus editor')}</dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="text-faint">{t('Prerequisites')}</dt>
+                <dd className="m-0">{course.prerequisites || t('None')}</dd>
+              </div>
+              <div className="flex gap-1.5">
+                <dt className="text-faint">{t('Passing grade')}</dt>
+                <dd className="m-0">{course.passingGrade || t('Not specified')}</dd>
+              </div>
+              {course.textbook && (
+                <div className="flex gap-1.5">
+                  <dt className="text-faint">{t('Textbook')}</dt>
+                  <dd className="m-0">{course.textbook}</dd>
+                </div>
+              )}
+            </dl>
           </div>
-          <p className="text-xs text-slate-500">
-            {docRef ? `Source Document: ${docRef.fileName}` : 'Created via manual syllabus editor'} •{' '}
-            Prerequisites: {course.prerequisites || 'None'} • Passing Grade:{' '}
-            {course.passingGrade || 'Not specified'}
-          </p>
-          {course.textbook && (
-            <p className="text-xs text-slate-500">Textbook: {course.textbook}</p>
-          )}
         </div>
-
         {docRef?.publicDemoAssetUrl && (
           <a
             href={docRef.publicDemoAssetUrl}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 text-white text-xs font-semibold shrink-0"
+            className="inline-flex h-9 shrink-0 items-center gap-2 rounded-control border border-line bg-surface px-3.5 text-sm font-medium text-ink transition-colors hover:bg-hover"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
-            Open Original Syllabus PDF
+            <ExternalLink className="size-4" aria-hidden />
+            {t('Open Original Syllabus PDF')}
           </a>
         )}
       </div>
 
-      {/* Flagged Source Inconsistencies */}
+      {/* Flagged source inconsistencies */}
       {activeVer && activeVer.inconsistencies.length > 0 && (
-        <div className="bg-amber-50/60 dark:bg-amber-950/20 rounded-xl border border-amber-300 dark:border-amber-800 p-5 space-y-3">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-700 dark:text-amber-400" />
-            <h3 className="font-display font-bold text-sm text-amber-950 dark:text-amber-200">
-              Flagged Syllabus Source Inconsistencies ({activeVer.inconsistencies.filter((i) => !i.resolved).length} awaiting confirmation)
-            </h3>
-          </div>
-          <div className="space-y-2.5">
+        <SectionCard
+          title={
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="size-4 text-partial" aria-hidden />
+              {t('Flagged Syllabus Source Inconsistencies')}
+            </span>
+          }
+          description={t('{n} awaiting confirmation. ConceptLens never silently guesses ambiguous weights or dates.', { n: openFlags })}
+          padded={false}
+        >
+          <ul className="m-0 list-none divide-y divide-line p-0">
             {activeVer.inconsistencies.map((inc) => (
-              <div
-                key={inc.id}
-                className="bg-white dark:bg-slate-900 rounded-lg border border-amber-200 dark:border-amber-900 p-3.5 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
-              >
-                <div className="space-y-1 text-xs">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="uppercase font-mono text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-900 dark:text-amber-200">
+              <li key={inc.id} className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge size="sm" tone={String(inc.severity) === 'high' ? 'gap' : 'partial'} className="uppercase">
                       {inc.severity}
-                    </span>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {inc.summary}
-                    </span>
+                    </Badge>
+                    <span className="text-sm font-semibold text-ink">{inc.summary}</span>
                   </div>
-                  <p className="text-slate-600 dark:text-slate-300">{inc.details}</p>
-                  {inc.sourceRef && <p className="text-slate-400">Reference: {inc.sourceRef}</p>}
+                  <p className="m-0 text-[13px] leading-6 text-muted">{inc.details}</p>
+                  {inc.sourceRef && (
+                    <p className="m-0 text-xs text-faint">
+                      {t('Reference')}: {inc.sourceRef}
+                    </p>
+                  )}
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant={inc.resolved ? 'secondary' : 'outline'}
+                  size="sm"
                   onClick={() => void toggleResolveInconsistency(inc.id)}
-                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold shrink-0 cursor-pointer ${
-                    inc.resolved
-                      ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-300 border border-teal-200'
-                      : 'border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800'
-                  }`}
+                  aria-pressed={inc.resolved}
+                  className={inc.resolved ? 'text-attained' : undefined}
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  {inc.resolved ? 'Confirmed' : 'Mark Confirmed'}
-                </button>
-              </div>
+                  <CheckCircle2 aria-hidden />
+                  {inc.resolved ? t('Confirmed') : t('Mark Confirmed')}
+                </Button>
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </SectionCard>
       )}
 
-      {/* Official Course Learning Outcomes (Verbatim) */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-        <div>
-          <h3 className="font-display font-bold text-base">
-            Course Learning Outcomes ({course.clos.length})
-          </h3>
-          <p className="text-xs text-slate-500">
-            Exact verbatim wording preserved from the syllabus document.
-          </p>
-        </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {course.clos.map((clo) => (
-            <div key={clo.id} className="py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4">
-              <span className="font-mono text-xs font-bold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 self-start">
-                {clo.code}
-              </span>
-              <div className="flex-1">
-                <p className="text-sm text-slate-900 dark:text-white">{clo.officialWording}</p>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Dashboard label: {clo.shortDescription}
-                  {clo.provenance.pageNumber ? ` • Syllabus p. ${clo.provenance.pageNumber}` : ''}
-                </p>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
+      <div className="grid gap-6 xl:grid-cols-2">
+        {/* Course learning outcomes (verbatim) */}
+        <SectionCard
+          title={t('Course Learning Outcomes ({n})', { n: course.clos.length })}
+          description={t('Exact verbatim wording preserved from the syllabus document.')}
+          padded={false}
+        >
+          <ol className="m-0 list-none divide-y divide-line p-0">
+            {course.clos.map((clo) => (
+              <li key={clo.id} className="flex gap-4 px-5 py-3.5">
+                <span className="mt-0.5 h-6 shrink-0 rounded-[7px] bg-accent-soft px-2 font-mono text-xs leading-6 font-semibold text-accent-text">
+                  {clo.code}
+                </span>
+                <div className="min-w-0">
+                  <p className="m-0 text-sm leading-6 text-ink">{clo.officialWording}</p>
+                  <p className="m-0 mt-0.5 text-xs text-faint">
+                    {t('Dashboard label')}: {clo.shortDescription}
+                    {clo.provenance.pageNumber ? ` · ${t('Syllabus p. {n}', { n: clo.provenance.pageNumber })}` : ''}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </SectionCard>
 
-      {/* Grouped Programme / Student Outcomes (Keeping duplicate display IDs strictly separate) */}
-      {course.outcomeGroups.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-          <div>
-            <h3 className="font-display font-bold text-base">
-              Programme / Student Outcomes ({course.programmeOutcomes.length} across{' '}
-              {course.outcomeGroups.length} distinct groups)
-            </h3>
-            <p className="text-xs text-slate-500">
-              Outcomes sharing display labels (such as Common PLO1 and Management Concentration
-              PLO1) are stored as strictly distinct internal entities.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {course.outcomeGroups.map((grp) => (
-              <div
-                key={grp.id}
-                className="rounded-lg border border-slate-200 dark:border-slate-800 p-4 space-y-2.5"
-              >
-                <h4 className="font-semibold text-sm text-[#1E1B4B] dark:text-indigo-300">
-                  {grp.name}
-                </h4>
-                <div className="space-y-2">
-                  {course.programmeOutcomes
-                    .filter((po) => po.groupId === grp.id)
-                    .map((po) => (
-                      <div key={po.id} className="text-xs space-y-0.5">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono font-bold text-teal-700 dark:text-teal-400">
+        {/* Programme / student outcomes, groups kept distinct */}
+        {course.outcomeGroups.length > 0 && (
+          <SectionCard
+            title={t('Programme / Student Outcomes ({n} across {g} groups)', {
+              n: course.programmeOutcomes.length,
+              g: course.outcomeGroups.length,
+            })}
+            description={t('Outcomes that share a display label (such as Common PLO1 and Management PLO1) remain distinct entities.')}
+          >
+            <div className="space-y-5">
+              {course.outcomeGroups.map((grp) => (
+                <div key={grp.id}>
+                  <Overline className="mb-2">{grp.name}</Overline>
+                  <ul className="m-0 list-none space-y-2.5 p-0">
+                    {course.programmeOutcomes
+                      .filter((po) => po.groupId === grp.id)
+                      .map((po) => (
+                        <li key={po.id} className="flex gap-3 text-[13px]">
+                          <span className="w-14 shrink-0 font-mono text-xs font-semibold text-attained" title={po.id}>
                             {po.displayCode}
                           </span>
-                          <span className="font-mono text-[10px] text-slate-400">({po.id})</span>
-                        </div>
-                        <p className="text-slate-700 dark:text-slate-300">{po.officialWording}</p>
-                      </div>
-                    ))}
+                          <span className="leading-6 text-muted">{po.officialWording}</span>
+                        </li>
+                      ))}
+                  </ul>
                 </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Editable CLO-PLO Alignment Matrix */}
-      {course.programmeOutcomes.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="font-display font-bold text-base">
-                Editable CLO–PLO Alignment Matrix
-              </h3>
-              <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
-                <Info className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                An alignment checkmark indicates curriculum relationship only—not an assessment
-                weight or proof of attainment.
-              </p>
+              ))}
             </div>
-            {dirtyMatrix && (
-              <button
-                type="button"
-                onClick={() => void saveMatrix()}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold cursor-pointer"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {saving ? 'Saving Matrix...' : 'Save Matrix Changes'}
-              </button>
-            )}
-          </div>
+          </SectionCard>
+        )}
+      </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border border-slate-200 dark:border-slate-800">
+      {/* Editable CLO–PLO alignment matrix */}
+      {course.programmeOutcomes.length > 0 && (
+        <SectionCard
+          title={t('CLO–PLO Alignment Matrix')}
+          description={t('A mark indicates a curriculum relationship only — not an assessment weight or proof of attainment.')}
+          actions={
+            dirtyMatrix ? (
+              <Badge tone="partial">
+                <Info aria-hidden />
+                {t('Unsaved changes')}
+              </Badge>
+            ) : (
+              <span className="text-xs text-faint">{t('Click a cell to toggle alignment')}</span>
+            )
+          }
+          padded={false}
+        >
+          <DataFrame className="rounded-none border-0" label={t('CLO–PLO Alignment Matrix')}>
+            <table className="w-full border-separate border-spacing-0 text-[13px]">
               <thead>
-                <tr className="bg-slate-50 dark:bg-slate-800/70">
-                  <th className="p-2.5 text-left border-r border-slate-200 dark:border-slate-700">
-                    CLO
+                <tr>
+                  <th rowSpan={2} className="sticky left-0 z-10 border-b border-line bg-subtle px-4 py-2.5 text-left text-xs font-semibold text-muted">
+                    {t('CLO')}
                   </th>
                   {course.outcomeGroups.map((grp) => {
                     const count = course.programmeOutcomes.filter((p) => p.groupId === grp.id).length;
                     return (
-                      <th
-                        key={grp.id}
-                        colSpan={count}
-                        className="p-2 text-center border-r border-slate-200 dark:border-slate-700 text-[#1E1B4B] dark:text-indigo-300 font-semibold"
-                      >
+                      <th key={grp.id} colSpan={count} className="border-b border-l border-line bg-subtle px-2 py-2 text-center text-xs font-semibold text-ink">
                         {grp.name}
                       </th>
                     );
                   })}
-                </tr>
-                <tr className="bg-slate-50/50 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-700">
-                  <th className="p-2 text-left text-[11px] text-slate-500 border-r border-slate-200 dark:border-slate-700">
-                    Click cells to edit
+                  <th rowSpan={2} className="border-b border-l border-line bg-subtle px-3 py-2.5 text-center text-xs font-semibold text-muted">
+                    {t('Links')}
                   </th>
-                  {course.programmeOutcomes.map((po) => (
-                    <th
-                      key={po.id}
-                      title={`${po.id}: ${po.officialWording}`}
-                      className="p-2 text-center font-mono text-[11px]"
-                    >
-                      {po.displayCode}
-                    </th>
-                  ))}
+                </tr>
+                <tr>
+                  {course.outcomeGroups.flatMap((grp) =>
+                    course.programmeOutcomes
+                      .filter((p) => p.groupId === grp.id)
+                      .map((po, i) => (
+                        <th
+                          key={po.id}
+                          title={`${po.id}: ${po.officialWording}`}
+                          className={cn(
+                            'min-w-[56px] border-b border-line bg-subtle/60 px-1.5 py-2 text-center font-mono text-[11px] font-semibold text-muted',
+                            i === 0 && 'border-l',
+                          )}
+                        >
+                          {po.displayCode}
+                        </th>
+                      )),
+                  )}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {course.clos.map((clo) => (
-                  <tr key={clo.id}>
-                    <td className="p-2.5 font-mono font-semibold border-r border-slate-200 dark:border-slate-700 whitespace-nowrap">
-                      {clo.code}
-                    </td>
-                    {course.programmeOutcomes.map((po) => {
-                      const active = alignments.some(
-                        (a) => a.cloId === clo.id && a.programmeOutcomeId === po.id && a.approved
-                      );
-                      return (
-                        <td key={po.id} className="p-2 text-center">
-                          <button
-                            type="button"
-                            onClick={() => toggleMatrixCell(clo.id, po.id)}
-                            aria-label={`${clo.code} aligned to ${po.id}`}
-                            className={`w-6 h-6 rounded inline-flex items-center justify-center cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-indigo-700 text-white'
-                                : 'border border-slate-300 dark:border-slate-700 hover:border-indigo-400'
-                            }`}
+              <tbody>
+                {course.clos.map((clo) => {
+                  const rowCount = course.programmeOutcomes.filter((po) => isAligned(clo.id, po.id)).length;
+                  return (
+                    <tr key={clo.id} className="group">
+                      <th
+                        scope="row"
+                        title={clo.officialWording}
+                        className="sticky left-0 z-10 border-b border-line bg-surface px-4 py-1.5 text-left font-mono text-xs font-semibold whitespace-nowrap text-accent-text group-hover:bg-hover"
+                      >
+                        {clo.code}
+                      </th>
+                      {course.outcomeGroups.flatMap((grp) =>
+                        course.programmeOutcomes
+                          .filter((p) => p.groupId === grp.id)
+                          .map((po, i) => {
+                            const active = isAligned(clo.id, po.id);
+                            return (
+                              <td key={po.id} className={cn('border-b border-line p-1 text-center group-hover:bg-hover/60', i === 0 && 'border-l')}>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleMatrixCell(clo.id, po.id)}
+                                  aria-pressed={active}
+                                  aria-label={`${clo.code} aligned to ${po.id}`}
+                                  className={cn(
+                                    'inline-flex size-8 items-center justify-center rounded-[8px] transition-[background-color,border-color,transform] duration-120 active:scale-95',
+                                    active
+                                      ? 'bg-accent text-accent-fg shadow-raise hover:bg-accent-hover'
+                                      : 'border border-dashed border-line-strong text-transparent hover:border-accent hover:bg-accent-soft hover:text-accent-text',
+                                  )}
+                                >
+                                  <Check className="size-4" aria-hidden />
+                                </button>
+                              </td>
+                            );
+                          }),
+                      )}
+                      <td className="border-b border-l border-line px-3 text-center text-xs font-semibold text-muted tabular-nums">{rowCount}</td>
+                    </tr>
+                  );
+                })}
+                <tr>
+                  <th scope="row" className="sticky left-0 z-10 bg-subtle px-4 py-2 text-left text-xs font-semibold text-muted">
+                    {t('CLOs per outcome')}
+                  </th>
+                  {course.outcomeGroups.flatMap((grp) =>
+                    course.programmeOutcomes
+                      .filter((p) => p.groupId === grp.id)
+                      .map((po, i) => {
+                        const n = course.clos.filter((c) => isAligned(c.id, po.id)).length;
+                        return (
+                          <td
+                            key={po.id}
+                            className={cn('bg-subtle py-2 text-center text-xs font-semibold tabular-nums', n === 0 ? 'text-gap' : 'text-muted', i === 0 && 'border-l border-line')}
                           >
-                            {active && <Check className="w-3.5 h-3.5" />}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                            {n}
+                          </td>
+                        );
+                      }),
+                  )}
+                  <td className="border-l border-line bg-subtle" />
+                </tr>
               </tbody>
             </table>
-          </div>
-        </div>
+          </DataFrame>
+          {dirtyMatrix && (
+            <div className="sticky bottom-0 flex flex-col gap-3 rounded-b-card border-t border-line bg-surface/95 px-5 py-3 backdrop-blur sm:flex-row sm:items-center sm:justify-between">
+              <p className="m-0 text-[13px] text-muted">{t('You have unsaved alignment changes. Saving records an audit entry.')}</p>
+              <div className="flex gap-2">
+                <Button variant="ghost" onClick={discardMatrix} disabled={saving}>
+                  <Undo2 aria-hidden />
+                  {t('Discard')}
+                </Button>
+                <Button variant="primary" onClick={() => void saveMatrix()} disabled={saving}>
+                  <Save aria-hidden />
+                  {saving ? t('Saving Matrix...') : t('Save Matrix Changes')}
+                </Button>
+              </div>
+            </div>
+          )}
+        </SectionCard>
       )}
 
-      {/* Grading Structure & Scale */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-          <h3 className="font-display font-bold text-base">Course Grading Structure</h3>
-          <div className="space-y-2 text-xs">
+      {/* Grading structure & scale */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <SectionCard title={t('Course Grading Structure')} padded={false}>
+          <ul className="m-0 list-none divide-y divide-line p-0">
             {course.gradingWeights.map((gw) => (
-              <div
-                key={gw.id}
-                className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3"
-              >
-                <div>
-                  <p className="font-semibold text-slate-900 dark:text-white">{gw.label}</p>
-                  {gw.notes && <p className="text-slate-500 mt-0.5">{gw.notes}</p>}
+              <li key={gw.id} className="flex items-start justify-between gap-4 px-5 py-3.5">
+                <div className="min-w-0">
+                  <p className="m-0 text-sm font-medium text-ink">{gw.label}</p>
+                  {gw.notes && <p className="m-0 mt-0.5 text-xs text-muted">{gw.notes}</p>}
                 </div>
-                <span className="font-mono font-bold text-sm shrink-0">
-                  {gw.weightPercent !== null ? `${gw.weightPercent}%` : 'Unstated'}
-                </span>
-              </div>
+                {gw.weightPercent !== null ? (
+                  <span className="shrink-0 text-base font-semibold text-ink tabular-nums">{gw.weightPercent}%</span>
+                ) : (
+                  <Badge tone="partial">{t('Unstated')}</Badge>
+                )}
+              </li>
             ))}
-          </div>
-        </div>
+          </ul>
+        </SectionCard>
 
         {course.gradingScale.length > 0 && (
-          <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-3">
-            <h3 className="font-display font-bold text-base">Official Grading Scale</h3>
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 text-xs">
+          <SectionCard title={t('Official Grading Scale')}>
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
               {course.gradingScale.map((b) => (
-                <div
-                  key={b.letter}
-                  className="p-2 rounded border border-slate-200 dark:border-slate-800 text-center"
-                >
-                  <div className="font-mono font-bold text-slate-900 dark:text-white">
-                    {b.letter}
-                  </div>
-                  <div className="text-slate-500 tabular-nums">
+                <div key={b.letter} className="rounded-control border border-line bg-subtle/50 px-2 py-2.5 text-center">
+                  <div className="text-base font-semibold text-ink">{b.letter}</div>
+                  <div className="text-xs text-faint tabular-nums">
                     {b.minPercent}–{b.maxPercent}%
                   </div>
                 </div>
               ))}
             </div>
-          </div>
+          </SectionCard>
         )}
       </div>
     </div>

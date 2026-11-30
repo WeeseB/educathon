@@ -121,11 +121,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    // `.dark` drives legacy `dark:` classes; data-theme drives the design-system tokens.
+    root.classList.toggle('dark', theme === 'dark');
+    root.dataset.theme = theme;
     try {
       localStorage.setItem(THEME_KEY, theme);
     } catch {

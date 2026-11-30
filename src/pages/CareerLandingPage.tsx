@@ -35,12 +35,12 @@ export const CareerLandingPage: React.FC = () => {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <TopNav />
 
       <main className="flex-1">
         {/* Hero */}
-        <section className="bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800">
+        <section className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-14 lg:py-20">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
               <div className="lg:col-span-7 space-y-5">
@@ -190,7 +190,7 @@ export const CareerLandingPage: React.FC = () => {
       </main>
 
       {/* Required O*NET Attribution Footer */}
-      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A]">
+      <footer className="border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 text-xs text-slate-500 dark:text-slate-400 space-y-1.5">
           <p>{ONET_MINI_IP_METADATA.prescribedAttribution}</p>
           <p>{ONET_MINI_IP_METADATA.databaseAttribution}</p>

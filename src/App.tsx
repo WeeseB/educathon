@@ -2,7 +2,8 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { FEATURES } from './config/features';
 import { AppProvider } from './context/AppContext';
-import { LanguageToggle } from './i18n/LanguageToggle';
+import { DomTranslator, LanguageToggle } from './i18n/LanguageToggle';
+import { TooltipProvider } from './design/ui/Tooltip';
 import { LandingPage } from './pages/LandingPage';
 import { ProfessorPortalPage } from './pages/ProfessorPortalPage';
 import { StudentPortalPage } from './pages/StudentPortalPage';
@@ -20,6 +21,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AppProvider>
+        <TooltipProvider>
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<LandingPage />} />
@@ -55,7 +57,9 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
           <LanguageToggle />
+          <DomTranslator />
         </BrowserRouter>
+        </TooltipProvider>
       </AppProvider>
     </ErrorBoundary>
   );

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   BarChart3,
   BookOpen,
   FilePlus2,
@@ -25,6 +26,14 @@ import {
   X,
 } from 'lucide-react';
 import { TopNav } from '../components/TopNav';
+import { EmptyState, Overline, PageHeader, SectionCard, SelectField, StatCard, cn } from '../design/components';
+import { AuthLayout } from '../design/shell/AuthLayout';
+import { AppShell, SidebarUser, type NavGroup } from '../design/shell/AppShell';
+import { Badge } from '../design/ui/Badge';
+import { Button } from '../design/ui/Button';
+import { Input } from '../design/ui/Input';
+import { Tabs } from '../design/ui/Tabs';
+import { useT } from '../i18n/t';
 import { LiveClassroomPanel } from '../components/teacher/LiveClassroomPanel';
 import { AssessmentCreatorPanel } from '../components/teacher/AssessmentCreatorPanel';
 import { QuestionBankPanel } from '../components/teacher/QuestionBankPanel';
@@ -72,6 +81,16 @@ const NAV_ITEMS: Array<{ id: DashboardTab; label: string; icon: React.ComponentT
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+/** Session state → status badge (presentational). */
+const SESSION_STATE_BADGE: Record<SessionState, { label: string; tone: 'neutral' | 'formative' | 'attained' | 'partial' | 'accent' | 'not-graded' }> = {
+  CREATED: { label: 'Draft', tone: 'neutral' },
+  LOBBY: { label: 'Lobby open', tone: 'formative' },
+  QUESTION_ACTIVE: { label: 'Question live', tone: 'attained' },
+  QUESTION_CLOSED: { label: 'Submissions closed', tone: 'partial' },
+  RESULTS: { label: 'Results released', tone: 'accent' },
+  COMPLETED: { label: 'Completed', tone: 'not-graded' },
+};
+
 const EDUCATIONAL_LEVELS: EducationalLevel[] = [
   'Primary school',
   'Middle school',
@@ -98,6 +117,8 @@ export const TeacherDashboardPage: React.FC = () => {
     locale,
     setLocale,
   } = useApp();
+  const t = useT();
+  const navigate = useNavigate();
 
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as DashboardTab) || 'overview';
@@ -475,10 +496,10 @@ export const TeacherDashboardPage: React.FC = () => {
   // =========================================================================
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] flex flex-col">
-        <TopNav />
-        <div className="flex-1 flex items-center justify-center text-sm text-slate-500 dark:text-slate-400">
-          Initializing educator workspace...
+      <div className="flex min-h-dvh items-center justify-center bg-page">
+        <div className="flex items-center gap-3 text-sm text-muted">
+          <span className="size-4 animate-spin rounded-full border-2 border-line border-t-accent" aria-hidden />
+          {t('Initializing educator workspace...')}
         </div>
       </div>
     );
@@ -486,631 +507,517 @@ export const TeacherDashboardPage: React.FC = () => {
 
   if (!isTeacherAuthenticated) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
-        <TopNav />
-        <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-12 space-y-10">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 md:p-10">
-            <div className="max-w-2xl space-y-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-                Module A · Learning Intelligence
-              </p>
-              <h1 className="text-3xl font-display font-bold tracking-tight text-slate-950 dark:text-white">
-                Educator Workspace
-              </h1>
-              <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-                Sign in with your Google teacher account to persist your classroom sessions and
-                reusable diagnostic question bank in Firebase Firestore, or immediately launch an
-                interactive live demo session below.
-              </p>
-
-              <div className="pt-2 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void signInWithGoogle()}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Sign in with Google</span>
-                </button>
-                <Link
-                  to="/join"
-                  className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                >
-                  <span>Joining as a Student instead?</span>
-                </Link>
-              </div>
-
-              {(authError || bannerError) && (
-                <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
-                  {authError || bannerError}
-                </p>
+      <AuthLayout
+        audience={t('Live Studio')}
+        aside={
+          <>
+            <Overline className="text-teal-200">{t('Launch an Interactive Live Demo (No Sign-In Required)')}</Overline>
+            <p className="mt-2 text-sm leading-6 text-indigo-200">
+              {t(
+                'Starts a real multi-device classroom with a live QR code, real-time question broadcasting, Gemini distractors, and an isolated 16-student synthetic dataset for analytics exploration.',
               )}
-            </div>
-          </div>
-
-          {/* Interactive Demo Presets */}
-          <div className="space-y-4">
-            <div>
-              <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-                Launch an Interactive Live Demo (No Sign-In Required)
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                Starts a real multi-device classroom with a live QR code, real-time question
-                broadcasting, Gemini distractors, and an isolated 16-student synthetic dataset for
-                analytics exploration.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            </p>
+            <div className="mt-6 space-y-2.5">
               {DEMO_PRESETS.map((preset) => (
-                <div
-                  key={preset.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5"
-                >
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                      {preset.label}
-                    </p>
-                    <h3 className="text-lg font-display font-bold text-slate-900 dark:text-slate-50">
-                      {preset.title}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {preset.description}
-                    </p>
-                  </div>
+                <div key={preset.id} className="rounded-[12px] border border-white/10 bg-white/5 p-4">
+                  <p className="m-0 text-xs font-semibold text-teal-200">{preset.label}</p>
+                  <p className="m-0 mt-1 text-sm font-semibold text-white">{preset.title}</p>
                   <button
                     type="button"
                     disabled={launchingPreset !== null}
                     onClick={() => void handleLaunchPreset(preset.id)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-50"
+                    className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-control bg-white px-3 text-[13px] font-medium text-brand-ink transition-opacity hover:opacity-90 disabled:opacity-50"
                   >
-                    <Play className="w-4 h-4" />
-                    <span>
-                      {launchingPreset === preset.id ? 'Launching...' : 'Launch Demo Classroom'}
-                    </span>
+                    <Play className="size-3.5" aria-hidden />
+                    {launchingPreset === preset.id ? t('Launching...') : t('Launch Demo Classroom')}
                   </button>
                 </div>
               ))}
             </div>
+          </>
+        }
+      >
+        <Overline>{t('Module A · Learning Intelligence')}</Overline>
+        <h1 className="m-0 mt-2 text-2xl font-semibold tracking-tight text-ink">{t('Educator Workspace')}</h1>
+        <p className="mt-2 text-sm leading-6 text-muted">
+          {t(
+            'Sign in with your Google teacher account to persist your classroom sessions and reusable diagnostic question bank in Firebase Firestore, or immediately launch an interactive live demo session.',
+          )}
+        </p>
+        {(authError || bannerError) && (
+          <div role="alert" className="mt-5 rounded-control border border-danger/20 bg-danger-soft px-3.5 py-2.5 text-sm text-danger">
+            {authError || bannerError}
           </div>
-        </main>
-      </div>
+        )}
+        <div className="mt-6 space-y-2.5">
+          <Button variant="primary" size="lg" className="w-full" onClick={() => void signInWithGoogle()}>
+            <LogIn aria-hidden />
+            {t('Sign in with Google')}
+          </Button>
+          <Link
+            to="/join"
+            className="inline-flex h-10 w-full items-center justify-center rounded-control border border-line bg-surface px-4 text-[15px] font-medium text-ink transition-colors hover:bg-hover"
+          >
+            {t('Joining as a Student instead?')}
+          </Link>
+        </div>
+      </AuthLayout>
     );
   }
 
   // =========================================================================
-  // AUTHENTICATED TEACHER DASHBOARD SHELL
+  // AUTHENTICATED LIVE STUDIO SHELL (shared ConceptLens AppShell)
   // =========================================================================
+  const navGroups: Array<{ label: string; ids: DashboardTab[] }> = [
+    { label: t('Classroom'), ids: ['overview', 'sessions', 'live'] },
+    { label: t('Content'), ids: ['create', 'bank'] },
+    { label: t('Insights'), ids: ['analytics', 'students', 'interventions'] },
+  ];
+  const navFor = (id: DashboardTab) => {
+    const item = NAV_ITEMS.find((n) => n.id === id)!;
+    const Icon = item.icon;
+    return {
+      id,
+      label: t(item.label),
+      icon: <Icon />,
+      active: activeTab === id,
+      onSelect: () => selectTab(id),
+      badge:
+        id === 'live' && activeSession && (activeSession.state === 'LOBBY' || activeSession.state === 'QUESTION_ACTIVE') ? (
+          <span className="size-2 rounded-full bg-attained ring-4 ring-attained/15" aria-label={t('Live')} />
+        ) : undefined,
+    };
+  };
+
+  const studioNav: NavGroup[] = [
+    {
+      label: t('Workspace'),
+      items: [
+        {
+          id: 'professor-portal',
+          label: t('Professor Portal'),
+          icon: <ArrowLeft />,
+          onSelect: () => navigate('/professor'),
+        },
+      ],
+    },
+    ...navGroups.map((g) => ({ label: g.label, items: g.ids.map(navFor) })),
+    { label: t('Account'), items: [navFor('settings')] },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
-      <TopNav />
-
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
-        {/* Mobile Sidebar Toggle */}
-        <div className="lg:hidden flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Teacher Workspace</p>
-            <p className="text-sm font-semibold truncate">
-              {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((v) => !v)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700"
-            aria-label="Toggle dashboard navigation"
-          >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </button>
-        </div>
-
-        {/* Sidebar */}
-        <aside
-          className={`${
-            mobileMenuOpen ? 'block' : 'hidden'
-          } lg:block lg:w-64 shrink-0 space-y-5`}
-        >
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-            <div>
-              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {isDemoTeacher ? 'Interactive Demo Mode' : 'Signed-in Educator'}
-              </p>
-              <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {teacherDisplayName}
-              </p>
-            </div>
-
-            {sessions.length > 0 && (
-              <div>
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                  Active Classroom
-                </label>
-                <select
-                  value={activeSession?.id ?? ''}
-                  onChange={(e) => setActiveSessionId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                >
-                  {sessions.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title} ({s.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
-
-          <nav
-            aria-label="Teacher dashboard sections"
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 space-y-1"
-          >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isSelected = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => selectTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
-                    isSelected
-                      ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                      : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                  }`}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
+    <AppShell
+      portalLabel={t('Live Studio')}
+      homeHref="/professor"
+      nav={studioNav}
+      sidebarTop={
+        sessions.length > 0 ? (
+          <label className="block space-y-1.5">
+            <span className="block text-overline font-semibold tracking-[0.08em] text-faint uppercase">{t('Active Classroom')}</span>
+            <SelectField value={activeSession?.id ?? ''} onChange={(e) => setActiveSessionId(e.target.value)} className="w-full">
+              {sessions.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.title} ({s.code})
+                </option>
+              ))}
+            </SelectField>
+          </label>
+        ) : undefined
+      }
+      sidebarFooter={
+        <div className="space-y-3">
           {isDemoTeacher && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Want to persist your own sessions and question bank across visits?
-              </p>
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign in with Google</span>
-              </button>
-            </div>
+            <Button variant="outline" size="sm" className="w-full" onClick={() => void signInWithGoogle()}>
+              <LogIn aria-hidden />
+              {t('Sign in with Google')}
+            </Button>
           )}
-        </aside>
-
-        {/* Main Content Pane */}
-        <main className="flex-1 min-w-0 space-y-5">
+          <SidebarUser
+            name={teacherDisplayName}
+            subtitle={isDemoTeacher ? t('Interactive Demo Mode') : t('Signed-in Educator')}
+            onSignOut={() => void signOutAll()}
+          />
+        </div>
+      }
+      topbarLeft={
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="hidden font-semibold text-ink sm:inline">{t('Live Studio')}</span>
+          <span className="hidden text-faint sm:inline" aria-hidden>
+            /
+          </span>
+          <span className="truncate text-muted">{t(NAV_ITEMS.find((n) => n.id === activeTab)?.label ?? '')}</span>
+          {activeSession && (
+            <span className="ml-1 hidden md:inline-flex">
+              <Badge tone="formative" className="font-mono">
+                {activeSession.code}
+              </Badge>
+            </span>
+          )}
+        </div>
+      }
+    >
+      <div className="space-y-6">
           {bannerError && (
-            <div
-              role="alert"
-              className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-sm text-rose-700 dark:text-rose-300 flex items-center justify-between gap-3"
-            >
+            <div role="alert" className="flex items-center justify-between gap-3 rounded-card border border-danger/20 bg-danger-soft px-4 py-3 text-sm text-danger">
               <span>{bannerError}</span>
-              <button
-                type="button"
-                onClick={() => setBannerError(null)}
-                className="text-xs underline shrink-0"
-              >
-                Dismiss
-              </button>
+              <Button variant="ghost" size="sm" onClick={() => setBannerError(null)} className="text-danger">
+                {t('Dismiss')}
+              </Button>
             </div>
           )}
+
 
           {/* 1. OVERVIEW */}
           {activeTab === 'overview' && (
             <div className="space-y-6">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                <div>
-                  <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-slate-50">
-                    Learning Intelligence Overview
-                  </h1>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Manage live diagnostic classrooms, uncover student reasoning pathways, and
-                    verify instructional impact.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCreateForm(true);
-                    selectTab('sessions');
-                  }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors shrink-0"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>New Classroom Session</span>
-                </button>
-              </div>
+              <PageHeader
+                eyebrow={t('Live Studio')}
+                title={t('Learning Intelligence Overview')}
+                description={t('Manage live diagnostic classrooms, uncover student reasoning pathways, and verify instructional impact.')}
+                actions={
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      setShowCreateForm(true);
+                      selectTab('sessions');
+                    }}
+                  >
+                    <Plus className="size-4" aria-hidden />
+                    <span>{t('New Classroom Session')}</span>
+                  </Button>
+                }
+              />
 
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Classroom Sessions
-                  </p>
-                  <p className="mt-2 text-3xl font-display font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-                    {sessions.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    {sessions.filter((s) => s.state !== 'COMPLETED').length} active or open
-                  </p>
-                </div>
-
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Joined Students
-                  </p>
-                  <p className="mt-2 text-3xl font-display font-bold text-slate-900 dark:text-slate-50 tabular-nums">
-                    {participants.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    In selected live session
-                  </p>
-                </div>
-
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Reusable Bank
-                  </p>
-                  <p className="mt-2 text-3xl font-display font-bold text-indigo-700 dark:text-indigo-400 tabular-nums">
-                    {questionBank.length}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Diagnostic questions available
-                  </p>
-                </div>
-
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Live Accuracy
-                  </p>
-                  <p className="mt-2 text-3xl font-display font-bold text-teal-700 dark:text-teal-400 tabular-nums">
-                    {analyticsReport &&
+              <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-4">
+                <StatCard
+                  label={t('Classroom Sessions')}
+                  value={sessions.length}
+                  icon={<FolderKanban />}
+                  tone="accent"
+                  hint={t('{n} active or open', { n: sessions.filter((s) => s.state !== 'COMPLETED').length })}
+                />
+                <StatCard
+                  label={t('Joined Students')}
+                  value={participants.length}
+                  icon={<Users />}
+                  tone="formative"
+                  hint={t('In selected live session')}
+                />
+                <StatCard
+                  label={t('Reusable Bank')}
+                  value={questionBank.length}
+                  icon={<BookOpen />}
+                  tone="neutral"
+                  hint={t('Diagnostic questions available')}
+                />
+                <StatCard
+                  label={t('Live Accuracy')}
+                  value={
+                    analyticsReport &&
                     analyticsReport.datasetSource === 'live' &&
                     analyticsReport.overallAccuracyPercent !== null
                       ? `${analyticsReport.overallAccuracyPercent}%`
-                      : '—'}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                    Live responses only
-                  </p>
-                </div>
+                      : '—'
+                  }
+                  icon={<Target />}
+                  tone="attained"
+                  hint={t('Live responses only')}
+                />
               </div>
 
               {activeSession ? (
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-                      Current Active Session · Code {activeSession.code}
-                    </p>
-                    <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-50">
-                      {activeSession.title}
-                    </h2>
-                    <p className="text-sm text-slate-600 dark:text-slate-400">
-                      {activeSession.subject} · {activeSession.topic} ·{' '}
-                      {activeSession.educationalLevel}
-                    </p>
+                <section className="rounded-card border border-line bg-surface shadow-raise">
+                  <div className="flex flex-col gap-4 p-5 md:flex-row md:items-center md:justify-between">
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Overline>{t('Current Active Session')}</Overline>
+                        <Badge size="sm" tone="formative" className="font-mono">{activeSession.code}</Badge>
+                        <Badge size="sm" tone={SESSION_STATE_BADGE[activeSession.state].tone}>
+                          {t(SESSION_STATE_BADGE[activeSession.state].label)}
+                        </Badge>
+                      </div>
+                      <h2 className="m-0 truncate text-lg font-semibold text-ink">{activeSession.title}</h2>
+                      <p className="m-0 text-sm text-muted">
+                        {activeSession.subject} · {activeSession.topic} · {activeSession.educationalLevel}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="primary" onClick={() => selectTab('live')}>
+                        <Radio className="size-4" aria-hidden />
+                        <span>{t('Open Live Controls')}</span>
+                      </Button>
+                      <Button variant="outline" onClick={() => selectTab('analytics')}>
+                        <BarChart3 className="size-4" aria-hidden />
+                        <span>{t('Inspect Analytics')}</span>
+                      </Button>
+                      <Link
+                        to={`/present/${activeSession.id}`}
+                        className="inline-flex h-9 items-center gap-2 rounded-control bg-subtle px-3.5 text-sm font-medium text-ink transition-colors hover:bg-active"
+                      >
+                        <Presentation className="size-4" aria-hidden />
+                        <span>{t('Projector')}</span>
+                      </Link>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => selectTab('live')}
-                      className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
-                    >
-                      Open Live Controls
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('analytics')}
-                      className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                    >
-                      Inspect Analytics
-                    </button>
-                    <Link
-                      to={`/present/${activeSession.id}`}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg"
-                    >
-                      <Presentation className="w-4 h-4" />
-                      <span>Projector</span>
-                    </Link>
-                  </div>
-                </div>
+                </section>
               ) : (
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center space-y-3">
-                  <h2 className="text-lg font-display font-semibold text-slate-900 dark:text-slate-100">
-                    {loading ? 'Loading sessions...' : 'No classroom sessions created yet'}
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-                    Create a new diagnostic classroom session or launch one of the curated subject
-                    demonstrations below.
-                  </p>
-                </div>
+                <EmptyState
+                  icon={<FolderKanban />}
+                  title={loading ? t('Loading sessions...') : t('No classroom sessions created yet')}
+                  description={t('Create a new diagnostic classroom session or launch one of the curated subject demonstrations below.')}
+                />
               )}
 
               {/* Quick Demo Presets */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-                <div>
-                  <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                    Curated Subject Demo Presets
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Launch a ready-to-present live session with pre-validated diagnostic distractors
-                    in one click.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <SectionCard
+                title={t('Curated Subject Demo Presets')}
+                description={t('Launch a ready-to-present live session with pre-validated diagnostic distractors in one click.')}
+              >
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
                   {DEMO_PRESETS.map((preset) => (
                     <div
                       key={preset.id}
-                      className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 flex flex-col justify-between gap-3"
+                      className="flex flex-col justify-between gap-4 rounded-card border border-line bg-subtle/40 p-4 transition-colors hover:border-line-strong"
                     >
-                      <div>
-                        <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                          {preset.label}
-                        </p>
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                          {preset.title}
-                        </p>
+                      <div className="space-y-1">
+                        <Badge size="sm" tone="accent">{preset.label}</Badge>
+                        <p className="m-0 pt-1 text-sm font-semibold text-ink">{preset.title}</p>
                       </div>
-                      <button
-                        type="button"
+                      <Button
+                        variant="outline"
+                        size="sm"
                         disabled={launchingPreset !== null}
                         onClick={() => void handleLaunchPreset(preset.id)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 border border-teal-300 dark:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg"
                       >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>{launchingPreset === preset.id ? 'Starting...' : 'Launch Preset'}</span>
-                      </button>
+                        <Play className="size-3.5" aria-hidden />
+                        <span>{launchingPreset === preset.id ? t('Starting...') : t('Launch Preset')}</span>
+                      </Button>
                     </div>
                   ))}
                 </div>
-              </div>
+              </SectionCard>
             </div>
           )}
 
           {/* 2. CLASSROOM SESSIONS */}
           {activeTab === 'sessions' && (
             <div className="space-y-6">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-                    Classroom Sessions
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Create classrooms with short join codes, reopen sessions, or reset live demo
-                    responses cleanly.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateForm((v) => !v)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{showCreateForm ? 'Close Form' : 'Create Classroom Session'}</span>
-                </button>
-              </div>
+              <PageHeader
+                eyebrow={t('Classroom')}
+                title={t('Classroom Sessions')}
+                description={t('Create classrooms with short join codes, reopen sessions, or reset live demo responses cleanly.')}
+                actions={
+                  <Button variant={showCreateForm ? 'outline' : 'primary'} onClick={() => setShowCreateForm((v) => !v)}>
+                    <Plus className="size-4" aria-hidden />
+                    <span>{showCreateForm ? t('Close Form') : t('Create Classroom Session')}</span>
+                  </Button>
+                }
+              />
 
               {showCreateForm && (
-                <form
-                  onSubmit={(e) => void handleCreateSession(e)}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
-                >
-                  <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                    New Classroom Session
-                  </h3>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Session Title
-                      </label>
-                      <input
-                        required
-                        value={newTitle}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        placeholder="e.g., Grade 8 Algebra Warm-Up"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Class Name (optional)
-                      </label>
-                      <input
-                        value={newClassName}
-                        onChange={(e) => setNewClassName(e.target.value)}
-                        placeholder="e.g., Section 8B"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Subject
-                      </label>
-                      <input
-                        required
-                        value={newSubject}
-                        onChange={(e) => setNewSubject(e.target.value)}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Topic
-                      </label>
-                      <input
-                        required
-                        value={newTopic}
-                        onChange={(e) => setNewTopic(e.target.value)}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Educational Level
-                      </label>
-                      <select
-                        value={newLevel}
-                        onChange={(e) => setNewLevel(e.target.value as EducationalLevel)}
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      >
-                        {EDUCATIONAL_LEVELS.map((lvl) => (
-                          <option key={lvl} value={lvl}>
-                            {lvl}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Primary Learning Objective
-                      </label>
-                      <input
-                        value={newObjective}
-                        onChange={(e) => setNewObjective(e.target.value)}
-                        placeholder="Optional learning objective"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
-                      Pre-select Initial Questions from Bank (optional)
-                    </p>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border border-slate-200 dark:border-slate-800 rounded-lg">
-                      {questionBank.map((q) => {
-                        const checked = selectedInitQIds.includes(q.id);
-                        return (
-                          <label
-                            key={q.id}
-                            className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer p-1.5 rounded hover:bg-slate-50 dark:hover:bg-slate-800"
+                <form onSubmit={(e) => void handleCreateSession(e)}>
+                  <SectionCard title={t('New Classroom Session')} padded={false}>
+                    <div className="space-y-5 p-5">
+                      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        <label className="block space-y-1.5">
+                          <span className="block text-[13px] font-medium text-ink">{t('Session Title')}</span>
+                          <Input
+                            required
+                            value={newTitle}
+                            onChange={(e) => setNewTitle(e.target.value)}
+                            placeholder={t('e.g., Grade 8 Algebra Warm-Up')}
+                          />
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="flex items-baseline justify-between gap-2">
+                            <span className="text-[13px] font-medium text-ink">{t('Class Name')}</span>
+                            <span className="text-xs text-faint">{t('Optional')}</span>
+                          </span>
+                          <Input
+                            value={newClassName}
+                            onChange={(e) => setNewClassName(e.target.value)}
+                            placeholder={t('e.g., Section 8B')}
+                          />
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="block text-[13px] font-medium text-ink">{t('Subject')}</span>
+                          <Input required value={newSubject} onChange={(e) => setNewSubject(e.target.value)} />
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="block text-[13px] font-medium text-ink">{t('Topic')}</span>
+                          <Input required value={newTopic} onChange={(e) => setNewTopic(e.target.value)} />
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="block text-[13px] font-medium text-ink">{t('Educational Level')}</span>
+                          <SelectField
+                            className="w-full"
+                            value={newLevel}
+                            onChange={(e) => setNewLevel(e.target.value as EducationalLevel)}
                           >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setSelectedInitQIds((prev) =>
-                                  checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]
-                                )
-                              }
-                              className="mt-0.5 accent-indigo-600"
-                            />
-                            <span className="line-clamp-2">
-                              <strong>{q.subject}:</strong> {q.text}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
+                            {EDUCATIONAL_LEVELS.map((lvl) => (
+                              <option key={lvl} value={lvl}>
+                                {t(lvl)}
+                              </option>
+                            ))}
+                          </SelectField>
+                        </label>
+                        <label className="block space-y-1.5">
+                          <span className="block text-[13px] font-medium text-ink">{t('Primary Learning Objective')}</span>
+                          <Input
+                            value={newObjective}
+                            onChange={(e) => setNewObjective(e.target.value)}
+                            placeholder={t('Optional learning objective')}
+                          />
+                        </label>
+                      </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                    <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newConfidenceEnabled}
-                        onChange={(e) => setNewConfidenceEnabled(e.target.checked)}
-                        className="accent-indigo-600"
-                      />
-                      <span>Enable optional 3-level student confidence selector</span>
-                    </label>
-                    <button
-                      type="submit"
-                      disabled={busyAction !== null}
-                      className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50"
-                    >
-                      {busyAction === 'create-session' ? 'Creating...' : 'Create & Open Lobby'}
-                    </button>
-                  </div>
+                      <fieldset className="m-0 min-w-0 space-y-2 border-0 p-0">
+                        <legend className="flex w-full items-baseline justify-between gap-2 p-0">
+                          <span className="text-[13px] font-medium text-ink">{t('Pre-select Initial Questions from Bank')}</span>
+                          <span className="text-xs text-faint tabular-nums">
+                            {t('{n} selected', { n: selectedInitQIds.length })}
+                          </span>
+                        </legend>
+                        <div className="scroll-thin grid max-h-44 grid-cols-1 gap-1 overflow-y-auto rounded-control border border-line p-1.5 md:grid-cols-2">
+                          {questionBank.map((q) => {
+                            const checked = selectedInitQIds.includes(q.id);
+                            return (
+                              <label
+                                key={q.id}
+                                className={cn(
+                                  'flex cursor-pointer items-start gap-2 rounded-[8px] p-2 text-xs text-muted transition-colors',
+                                  checked ? 'bg-accent-soft text-ink' : 'hover:bg-hover',
+                                )}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedInitQIds((prev) =>
+                                      checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+                                    )
+                                  }
+                                  className="mt-0.5 size-3.5 accent-[var(--ui-accent)]"
+                                />
+                                <span className="line-clamp-2">
+                                  <strong className="font-semibold text-ink">{q.subject}:</strong> {q.text}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </fieldset>
+                    </div>
+
+                    <div className="flex flex-col gap-3 border-t border-line bg-subtle/40 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+                      <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink">
+                        <input
+                          type="checkbox"
+                          checked={newConfidenceEnabled}
+                          onChange={(e) => setNewConfidenceEnabled(e.target.checked)}
+                          className="size-4 accent-[var(--ui-accent)]"
+                        />
+                        <span>{t('Enable optional 3-level student confidence selector')}</span>
+                      </label>
+                      <Button type="submit" variant="primary" disabled={busyAction !== null}>
+                        {busyAction === 'create-session' ? t('Creating...') : t('Create & Open Lobby')}
+                      </Button>
+                    </div>
+                  </SectionCard>
                 </form>
               )}
 
-              <div className="space-y-3">
-                {sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`bg-white dark:bg-slate-900 border rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
-                      activeSession?.id === s.id
-                        ? 'border-indigo-400 dark:border-indigo-700'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                          {s.code}
-                        </span>
-                        <span>·</span>
-                        <span>{s.state}</span>
-                        <span>·</span>
-                        <span>{s.subject}</span>
-                        <span>·</span>
-                        <span>{s.topic}</span>
-                        {s.isDemo && (
-                          <>
-                            <span>·</span>
-                            <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                              Demo
-                            </span>
-                          </>
+              {sessions.length === 0 ? (
+                <EmptyState
+                  icon={<FolderKanban />}
+                  title={loading ? t('Loading sessions...') : t('No classroom sessions created yet')}
+                  description={t('Create a new diagnostic classroom session or launch one of the curated subject demonstrations below.')}
+                />
+              ) : (
+                <ul className="m-0 list-none space-y-3 p-0">
+                  {sessions.map((s) => {
+                    const isActive = activeSession?.id === s.id;
+                    const badge = SESSION_STATE_BADGE[s.state];
+                    return (
+                      <li
+                        key={s.id}
+                        className={cn(
+                          'flex flex-col gap-4 rounded-card border bg-surface p-4 shadow-raise sm:p-5 md:flex-row md:items-center md:justify-between',
+                          isActive ? 'border-accent/40 ring-1 ring-accent/20' : 'border-line',
                         )}
-                      </div>
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {s.title}
-                      </h3>
-                    </div>
+                      >
+                        <div className="min-w-0 space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge size="sm" tone="formative" className="font-mono">{s.code}</Badge>
+                            <Badge size="sm" tone={badge.tone}>
+                              {(s.state === 'LOBBY' || s.state === 'QUESTION_ACTIVE') && (
+                                <span className="size-1.5 rounded-full bg-current" aria-hidden />
+                              )}
+                              {t(badge.label)}
+                            </Badge>
+                            {s.isDemo && <Badge size="sm" tone="partial">{t('Demo')}</Badge>}
+                            {isActive && <Badge size="sm" tone="accent">{t('Selected')}</Badge>}
+                          </div>
+                          <h3 className="m-0 truncate text-[15px] font-semibold text-ink">{s.title}</h3>
+                          <p className="m-0 truncate text-xs text-muted">
+                            {s.subject} · {s.topic}
+                          </p>
+                        </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSessionId(s.id);
-                          selectTab('live');
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
-                      >
-                        Open Live
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSessionId(s.id);
-                          selectTab('analytics');
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                      >
-                        Analytics
-                      </button>
-                      <Link
-                        to={`/present/${s.id}`}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                      >
-                        Present
-                      </Link>
-                      <button
-                        type="button"
-                        title="Clear live participants and responses"
-                        onClick={() => void handleResetOrDeleteSession(s, true)}
-                        className="p-1.5 text-slate-500 hover:text-amber-700 dark:hover:text-amber-400 rounded"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Delete classroom session"
-                        onClick={() => void handleResetOrDeleteSession(s, false)}
-                        className="p-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => {
+                              setActiveSessionId(s.id);
+                              selectTab('live');
+                            }}
+                          >
+                            <Radio className="size-3.5" aria-hidden />
+                            <span>{t('Open Live')}</span>
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setActiveSessionId(s.id);
+                              selectTab('analytics');
+                            }}
+                          >
+                            {t('Analytics')}
+                          </Button>
+                          <Link
+                            to={`/present/${s.id}`}
+                            className="inline-flex h-8 items-center rounded-control border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-hover"
+                          >
+                            {t('Present')}
+                          </Link>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            title={t('Clear live participants and responses')}
+                            aria-label={t('Clear live participants and responses')}
+                            onClick={() => void handleResetOrDeleteSession(s, true)}
+                            className="hover:text-partial"
+                          >
+                            <RotateCcw />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            title={t('Delete classroom session')}
+                            aria-label={t('Delete classroom session')}
+                            onClick={() => void handleResetOrDeleteSession(s, false)}
+                            className="hover:text-gap"
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           )}
 
@@ -1126,22 +1033,19 @@ export const TeacherDashboardPage: React.FC = () => {
                 onReorderOrDelete={handleReorderOrDeleteQuestion}
                 onToggleApproveQuestion={handleToggleApproveQuestion}
                 onRefresh={() => loadActiveSessionDetail(activeSession.id)}
-                onNavigateTab={(t) => selectTab(t as DashboardTab)}
+                onNavigateTab={(tab) => selectTab(tab as DashboardTab)}
                 busyAction={busyAction}
               />
             ) : (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  Create a classroom session or launch a demo preset first.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => selectTab('sessions')}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 rounded-lg"
-                >
-                  Go to Classroom Sessions
-                </button>
-              </div>
+              <EmptyState
+                icon={<Radio />}
+                title={t('Create a classroom session or launch a demo preset first.')}
+                action={
+                  <Button variant="primary" onClick={() => selectTab('sessions')}>
+                    {t('Go to Classroom Sessions')}
+                  </Button>
+                }
+              />
             ))}
 
           {/* 4. CREATE ASSESSMENT */}
@@ -1208,9 +1112,7 @@ export const TeacherDashboardPage: React.FC = () => {
                 getAuthHeaders={getTeacherAuthHeaders}
               />
             ) : (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
-                Create or select a classroom session to inspect analytics.
-              </div>
+              <EmptyState icon={<BarChart3 />} title={t('Create or select a classroom session to inspect analytics.')} />
             ))}
 
           {/* 8. INTERVENTIONS */}
@@ -1234,103 +1136,99 @@ export const TeacherDashboardPage: React.FC = () => {
                 }}
               />
             ) : (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500">
-                Create or select a classroom session to launch interventions.
-              </div>
+              <EmptyState icon={<Target />} title={t('Create or select a classroom session to launch interventions.')} />
             ))}
 
           {/* 9. SETTINGS */}
           {activeTab === 'settings' && (
             <div className="space-y-6">
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
-                <div>
-                  <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-                    Workspace Preferences &amp; Privacy
-                  </h2>
-                  <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Configure appearance, interface language, and educator account session settings.
+              <PageHeader
+                eyebrow={t('Account')}
+                title={t('Workspace Preferences & Privacy')}
+                description={t('Configure appearance, interface language, and educator account session settings.')}
+              />
+
+              <div className="grid gap-5 md:grid-cols-2">
+                <SectionCard title={t('Appearance & Interface Language')}>
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <p className="m-0 text-sm font-medium text-ink">{t('Theme')}</p>
+                        <p className="m-0 text-xs text-muted">{t('Switch between crisp Light mode and low-glare Deep Navy Dark mode.')}</p>
+                      </div>
+                      <Tabs
+                        variant="segmented"
+                        size="sm"
+                        label={t('Theme')}
+                        value={theme}
+                        onChange={(v) => {
+                          if (v !== theme) toggleTheme();
+                        }}
+                        items={[
+                          { value: 'light', label: t('Light'), icon: <Sun /> },
+                          { value: 'dark', label: t('Dark'), icon: <Moon /> },
+                        ]}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-5">
+                      <div className="min-w-0 max-w-sm">
+                        <p className="m-0 flex items-center gap-1.5 text-sm font-medium text-ink">
+                          <Globe className="size-4 text-muted" aria-hidden />
+                          {t('Interface Language & Text Direction')}
+                        </p>
+                        <p className="m-0 text-xs leading-5 text-muted">
+                          {t('Supports English, French, and Arabic (RTL layout). Note: The official 30-item O*NET® Mini Interest Profiler items remain in validated English per CC BY-ND 4.0 licensing.')}
+                        </p>
+                      </div>
+                      <Tabs
+                        variant="segmented"
+                        size="sm"
+                        label={t('Language')}
+                        value={locale}
+                        onChange={(v) => setLocale(v as AppLocale)}
+                        items={[
+                          { value: 'en', label: 'EN' },
+                          { value: 'fr', label: 'FR' },
+                          { value: 'ar', label: 'AR' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                </SectionCard>
+
+                <SectionCard
+                  title={
+                    <span className="inline-flex items-center gap-2">
+                      <ShieldCheck className="size-4 text-attained" aria-hidden />
+                      {t('Data Minimization & Student Privacy')}
+                    </span>
+                  }
+                >
+                  <p className="m-0 text-sm leading-6 text-muted">
+                    {t('Students join live classrooms without passwords, email addresses, or tracking profiles. Presentation Mode displays strictly aggregate class statistics — never student names beside wrong answers. AI learning insights transmit only anonymized misconception counts. Career orientation results stay private in students’ local browser storage by default and are never linked to classroom errors.')}
                   </p>
-                </div>
-
-                {/* Theme Toggle */}
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4 border-t border-slate-200 dark:border-slate-800">
-                  <div>
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Appearance Theme
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Switch between crisp Light mode and low-glare Deep Navy Dark mode.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={toggleTheme}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
-                  >
-                    {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-700" />}
-                    <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
-                  </button>
-                </div>
-
-                {/* Language / RTL */}
-                <div className="flex flex-wrap items-center justify-between gap-4 py-4 border-t border-slate-200 dark:border-slate-800">
-                  <div className="max-w-lg">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                      <Globe className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
-                      <span>Interface Language &amp; Text Direction</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Supports English, French, and Arabic (RTL layout). Note: The official 30-item
-                      O*NET® Mini Interest Profiler items remain in validated English per CC BY-ND
-                      4.0 licensing.
-                    </p>
-                  </div>
-                  <select
-                    value={locale}
-                    onChange={(e) => setLocale(e.target.value as AppLocale)}
-                    className="px-3.5 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
-                  >
-                    <option value="en">English (LTR)</option>
-                    <option value="fr">Français (LTR)</option>
-                    <option value="ar">العربية (RTL Layout)</option>
-                  </select>
-                </div>
-
-                {/* Privacy & Retention */}
-                <div className="py-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-                    <ShieldCheck className="w-4 h-4 text-teal-700 dark:text-teal-400" />
-                    <span>Data Minimization &amp; Student Privacy</span>
-                  </h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Students join live classrooms without passwords, email addresses, or tracking
-                    profiles. Presentation Mode displays strictly aggregate class statistics — never
-                    student names beside wrong answers. AI learning insights transmit only
-                    anonymized misconception counts. Career orientation results stay private in
-                    students&apos; local browser storage by default and are never linked to classroom
-                    errors.
-                  </p>
-                </div>
-
-                {/* Account Actions */}
-                <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    Active session identity: <strong>{teacherDisplayName}</strong>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void signOutAll()}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    <span>{isDemoTeacher ? 'Exit Demo Mode' : 'Sign Out'}</span>
-                  </button>
-                </div>
+                </SectionCard>
               </div>
+
+              <SectionCard title={t('Educator Account')}>
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 text-sm text-muted">
+                    {t('Active session identity')}: <strong className="font-semibold text-ink">{teacherDisplayName}</strong>
+                    {isDemoTeacher && (
+                      <Badge size="sm" tone="partial" className="ml-2">
+                        {t('Interactive Demo Mode')}
+                      </Badge>
+                    )}
+                  </div>
+                  <Button variant="outline" className="text-gap" onClick={() => void signOutAll()}>
+                    <LogOut className="size-4" aria-hidden />
+                    <span>{isDemoTeacher ? t('Exit Demo Mode') : t('Sign Out')}</span>
+                  </Button>
+                </div>
+              </SectionCard>
             </div>
           )}
-        </main>
       </div>
-    </div>
+    </AppShell>
   );
 };
