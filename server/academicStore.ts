@@ -70,6 +70,26 @@ interface AcademicStateFile {
   rubrics: Record<string, AssessmentRubric>;
   rubricEvaluations: Record<string, RubricEvaluationRecord>;
   auditLogs: AuditLogEntry[];
+  /** Professor-authored exercise bank, per course. */
+  exerciseBank?: Record<string, BankExercise>;
+  exerciseBankSeededCourseIds?: string[];
+}
+
+export interface BankExercise {
+  id: string;
+  courseId: string;
+  title: string;
+  text: string;
+  maxMarks: number;
+  estimatedMinutes: number;
+  minutesAreEstimated: boolean;
+  /** CLO → marks attributable to that CLO (sums to ≤ maxMarks). */
+  cloAllocations: Record<string, number>;
+  chapterIds: string[];
+  source: 'manual' | 'imported_from_assessment';
+  sourceRef?: string; // `${assessmentId}:${itemId}` for imported exercises
+  usedInAssessmentIds: string[];
+  createdAt: string;
 }
 
 // Stored under ./data (denied by the dev server) or ACADEMIC_STATE_PATH (e.g. a mounted volume).
@@ -1683,4 +1703,320 @@ export function getStudentCourseWorkspace(courseId: string, studentUserId: strin
     learningGaps,
     upcomingSchedule,
   };
+}
+
+// =========================================================================
+// Exercise Bank (professor-authored) & bank-based test assembly
+// =========================================================================
+function bankStore(): Record<string, BankExercise> {
+  if (!academicState.exerciseBank) academicState.exerciseBank = {};
+  return academicState.exerciseBank;
+}
+
+function importAssessmentItemsIntoBank(courseId: string): number {
+  const bank = bankStore();
+  const existingRefs = new Set(
+    Object.values(bank)
+      .filter((b) => b.courseId === courseId && b.sourceRef)
+      .map((b) => b.sourceRef)
+  );
+  let added = 0;
+  const now = new Date().toISOString();
+  for (const a of Object.values(academicState.assessments).filter((x) => x.courseId === courseId)) {
+    for (const it of a.items) {
+      const ref = `${a.id}:${it.id}`;
+      if (!it.maxMarks || it.maxMarks <= 0) continue;
+      const cloAllocations: Record<string, number> = {};
+      for (const m of it.outcomeMappings) {
+        if (m.approvalStatus !== 'rejected' && m.allocatedMaxMarks > 0) {
+          cloAllocations[m.cloId] = (cloAllocations[m.cloId] ?? 0) + m.allocatedMaxMarks;
+        }
+      }
+      if (existingRefs.has(ref)) {
+        // Refresh CLO links for previously imported exercises that had none (e.g. mappings approved later).
+        const prev = Object.values(bank).find((b) => b.courseId === courseId && b.sourceRef === ref);
+        if (prev && Object.keys(prev.cloAllocations).length === 0 && Object.keys(cloAllocations).length > 0) {
+          prev.cloAllocations = cloAllocations;
+          added += 1;
+        }
+        continue;
+      }
+      const id = `bank-${crypto.randomBytes(5).toString('hex')}`;
+      bank[id] = {
+        id,
+        courseId,
+        title: `${it.numberLabel} — ${it.title}`.slice(0, 200),
+        text: it.description || it.title,
+        maxMarks: it.maxMarks,
+        estimatedMinutes: Math.max(5, Math.round(it.maxMarks * 1.5)),
+        minutesAreEstimated: true,
+        cloAllocations,
+        chapterIds: it.chapterIds ?? [],
+        source: 'imported_from_assessment',
+        sourceRef: ref,
+        usedInAssessmentIds: [a.id],
+        createdAt: now,
+      };
+      added += 1;
+    }
+  }
+  return added;
+}
+
+export function listExerciseBank(courseId: string, professorUid: string): BankExercise[] | null {
+  const course = academicState.courses[courseId];
+  if (!course || !canProfessorAccessCourse(course, professorUid)) return null;
+  if (!academicState.exerciseBankSeededCourseIds) academicState.exerciseBankSeededCourseIds = [];
+  const seeded = academicState.exerciseBankSeededCourseIds;
+  if (!seeded.includes(courseId) && canProfessorMutateCourse(course, professorUid)) {
+    importAssessmentItemsIntoBank(courseId);
+    seeded.push(courseId);
+    persistState();
+  }
+  return Object.values(bankStore())
+    .filter((b) => b.courseId === courseId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.title.localeCompare(b.title));
+}
+
+export function importExerciseBankFromAssessments(courseId: string, professorUid: string): number | null {
+  const course = academicState.courses[courseId];
+  if (!course || !canProfessorMutateCourse(course, professorUid)) return null;
+  const added = importAssessmentItemsIntoBank(courseId);
+  persistState();
+  return added;
+}
+
+export function addBankExercise(params: {
+  courseId: string;
+  professorUid: string;
+  title: string;
+  text: string;
+  maxMarks: number;
+  estimatedMinutes: number;
+  cloAllocations: Record<string, number>;
+}): { ok: true; exercise: BankExercise } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Course not found or access denied (sign in as the course professor).' };
+  }
+  const title = String(params.title || '').trim();
+  if (!title) return { ok: false, error: 'Exercise title is required.' };
+  if (!(params.maxMarks > 0) || !Number.isFinite(params.maxMarks)) {
+    return { ok: false, error: 'Max marks must be a positive number.' };
+  }
+  if (!(params.estimatedMinutes > 0) || !Number.isFinite(params.estimatedMinutes)) {
+    return { ok: false, error: 'Time must be a positive number of minutes.' };
+  }
+  const validClo = new Set(course.clos.map((c) => c.id));
+  const alloc: Record<string, number> = {};
+  let sum = 0;
+  for (const [clo, marks] of Object.entries(params.cloAllocations || {})) {
+    if (!validClo.has(clo)) return { ok: false, error: `Unknown CLO ${clo}.` };
+    const n = Number(marks);
+    if (!(n > 0) || !Number.isFinite(n)) return { ok: false, error: `Marks for ${clo} must be positive.` };
+    alloc[clo] = n;
+    sum += n;
+  }
+  if (Object.keys(alloc).length === 0) return { ok: false, error: 'Map the exercise to at least one CLO.' };
+  if (sum > params.maxMarks + 1e-9) return { ok: false, error: 'CLO marks cannot exceed the exercise maximum.' };
+  const id = `bank-${crypto.randomBytes(5).toString('hex')}`;
+  const ex: BankExercise = {
+    id,
+    courseId: course.id,
+    title: title.slice(0, 200),
+    text: String(params.text || '').trim().slice(0, 4000),
+    maxMarks: params.maxMarks,
+    estimatedMinutes: Math.round(params.estimatedMinutes),
+    minutesAreEstimated: false,
+    cloAllocations: alloc,
+    chapterIds: [],
+    source: 'manual',
+    usedInAssessmentIds: [],
+    createdAt: new Date().toISOString(),
+  };
+  bankStore()[id] = ex;
+  persistState();
+  return { ok: true, exercise: ex };
+}
+
+export function deleteBankExercise(courseId: string, professorUid: string, exerciseId: string): boolean {
+  const course = academicState.courses[courseId];
+  const ex = bankStore()[exerciseId];
+  if (!course || !ex || ex.courseId !== courseId || !canProfessorMutateCourse(course, professorUid)) return false;
+  delete bankStore()[exerciseId];
+  persistState();
+  return true;
+}
+
+export interface BankSelectionCheck {
+  exerciseIds: string[];
+  totalMarks: number;
+  totalMinutes: number;
+  coveredCloIds: string[];
+  missingCloIds: string[];
+  withinTimeLimit: boolean;
+  previouslyUsedCount: number;
+  valid: boolean;
+}
+
+export function checkBankSelection(
+  courseId: string,
+  exerciseIds: string[],
+  intendedCloIds: string[],
+  timeLimitMinutes: number
+): BankSelectionCheck {
+  const bank = bankStore();
+  const picked = [...new Set(exerciseIds)]
+    .map((id) => bank[id])
+    .filter((b): b is BankExercise => Boolean(b && b.courseId === courseId));
+  const covered = new Set<string>();
+  for (const b of picked) for (const c of Object.keys(b.cloAllocations)) covered.add(c);
+  const totalMarks = picked.reduce((s, b) => s + b.maxMarks, 0);
+  const totalMinutes = picked.reduce((s, b) => s + b.estimatedMinutes, 0);
+  const missing = intendedCloIds.filter((c) => !covered.has(c));
+  const withinTimeLimit = totalMinutes <= timeLimitMinutes;
+  return {
+    exerciseIds: picked.map((b) => b.id),
+    totalMarks,
+    totalMinutes,
+    coveredCloIds: intendedCloIds.filter((c) => covered.has(c)),
+    missingCloIds: missing,
+    withinTimeLimit,
+    previouslyUsedCount: picked.filter((b) => b.usedInAssessmentIds.length > 0).length,
+    valid: picked.length > 0 && missing.length === 0 && withinTimeLimit,
+  };
+}
+
+export function getBankForAi(courseId: string): Array<{
+  id: string;
+  title: string;
+  maxMarks: number;
+  minutes: number;
+  cloIds: string[];
+  previouslyUsed: boolean;
+}> {
+  return Object.values(bankStore())
+    .filter((b) => b.courseId === courseId)
+    .map((b) => ({
+      id: b.id,
+      title: b.title,
+      maxMarks: b.maxMarks,
+      minutes: b.estimatedMinutes,
+      cloIds: Object.keys(b.cloAllocations),
+      previouslyUsed: b.usedInAssessmentIds.length > 0,
+    }));
+}
+
+/**
+ * Deterministic selector: exact search (small banks) for the combination that covers every intended CLO
+ * within the time limit, preferring unused exercises and shorter tests; then fills towards target marks.
+ */
+export function suggestBankSelectionDeterministic(
+  courseId: string,
+  intendedCloIds: string[],
+  timeLimitMinutes: number,
+  targetMarks?: number | null
+): BankSelectionCheck {
+  const pool = Object.values(bankStore()).filter((b) => b.courseId === courseId);
+  const relevant = pool
+    .filter((b) => Object.keys(b.cloAllocations).some((c) => intendedCloIds.includes(c)))
+    .sort((x, y) => x.estimatedMinutes - y.estimatedMinutes)
+    .slice(0, 20);
+  const n = relevant.length;
+  let best: { mask: number; used: number; minutes: number; count: number } | null = null;
+  for (let mask = 1; mask < 1 << n; mask++) {
+    let minutes = 0;
+    let used = 0;
+    let count = 0;
+    const covered = new Set<string>();
+    for (let i = 0; i < n; i++) {
+      if (!(mask & (1 << i))) continue;
+      const b = relevant[i];
+      minutes += b.estimatedMinutes;
+      if (minutes > timeLimitMinutes) break;
+      if (b.usedInAssessmentIds.length) used += 1;
+      count += 1;
+      for (const c of Object.keys(b.cloAllocations)) covered.add(c);
+    }
+    if (minutes > timeLimitMinutes || !intendedCloIds.every((c) => covered.has(c))) continue;
+    if (
+      !best ||
+      used < best.used ||
+      (used === best.used && (count < best.count || (count === best.count && minutes < best.minutes)))
+    ) {
+      best = { mask, used, minutes, count };
+    }
+  }
+  const chosen: BankExercise[] = best ? relevant.filter((_, i) => best!.mask & (1 << i)) : [];
+  if (best && targetMarks && targetMarks > 0) {
+    let marks = chosen.reduce((s, b) => s + b.maxMarks, 0);
+    let minutes = best.minutes;
+    const extras = pool
+      .filter((x) => !chosen.includes(x) && Object.keys(x.cloAllocations).length > 0)
+      .sort((x, y) => x.usedInAssessmentIds.length - y.usedInAssessmentIds.length || y.maxMarks - x.maxMarks);
+    for (const b of extras) {
+      if (marks >= targetMarks) break;
+      if (minutes + b.estimatedMinutes <= timeLimitMinutes && marks + b.maxMarks <= targetMarks) {
+        chosen.push(b);
+        minutes += b.estimatedMinutes;
+        marks += b.maxMarks;
+      }
+    }
+  }
+  return checkBankSelection(courseId, chosen.map((b) => b.id), intendedCloIds, timeLimitMinutes);
+}
+
+export function createTestFromBank(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  name: string;
+  academicWeek: number;
+  exerciseIds: string[];
+  intendedCloIds: string[];
+}): { ok: true; assessment: CourseAssessment } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Course not found or access denied (sign in as the course professor).' };
+  }
+  const bank = bankStore();
+  const picked = params.exerciseIds
+    .map((id) => bank[id])
+    .filter((b): b is BankExercise => Boolean(b && b.courseId === course.id));
+  if (!picked.length) return { ok: false, error: 'Select at least one exercise from the bank.' };
+  const now = new Date().toISOString();
+  const items = picked.map((b, idx) => ({
+    id: `item-${crypto.randomBytes(4).toString('hex')}`,
+    numberLabel: `Exercise ${idx + 1}`,
+    title: b.title.replace(/^Exercise\s+\S+\s+—\s+/i, ''),
+    description: b.text,
+    maxMarks: b.maxMarks,
+    chapterIds: b.chapterIds,
+    outcomeMappings: Object.entries(b.cloAllocations).map(([cloId, marks]) => ({
+      id: `map-${crypto.randomBytes(4).toString('hex')}`,
+      cloId,
+      allocatedMaxMarks: marks,
+      measurementType: 'direct' as const,
+      approvalStatus: 'professor_approved' as const,
+      rationale: 'Professor-authored exercise bank mapping.',
+      approvedAt: now,
+    })),
+  }));
+  const result = createOrUpdateAssessment({
+    courseId: course.id,
+    professorUid: params.professorUid,
+    professorName: params.professorName,
+    assessment: {
+      name: String(params.name || 'New test from exercise bank').trim().slice(0, 160),
+      type: 'test',
+      academicWeek: Number(params.academicWeek) || course.currentWeek,
+      intendedCloIds: params.intendedCloIds,
+      chapterIds: [...new Set(picked.flatMap((b) => b.chapterIds))],
+      items,
+    },
+  });
+  if (!result.ok) return result;
+  for (const b of picked) b.usedInAssessmentIds.push(result.assessment.id);
+  persistState();
+  return result;
 }

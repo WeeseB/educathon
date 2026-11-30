@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import {
   analyzeExaminationWithGemini,
+  suggestExamFromBankWithGemini,
   extractRubricWithGemini,
   extractSyllabusWithGemini,
   generateCourseReportCommentaryWithGemini,
@@ -24,6 +25,14 @@ import {
   getStudentCourseWorkspace,
   issueDemoProfessorSession,
   linkLiveSessionToCourse,
+  listExerciseBank,
+  addBankExercise,
+  importExerciseBankFromAssessments,
+  deleteBankExercise,
+  checkBankSelection,
+  getBankForAi,
+  suggestBankSelectionDeterministic,
+  createTestFromBank,
   listCoursesForProfessor,
   listDemoStudentProfiles,
   listEnrolledCoursesForStudent,
@@ -778,6 +787,149 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         `attachment; filename="ConceptLens_${bundle.course.courseCode.replace(/\s+/g, '_')}_Report_${anonymized ? 'Anonymized' : 'Internal'}.xlsx"`
       );
       res.send(buf);
+    })
+  );
+
+  // =========================================================================
+  // 6b. EXERCISE BANK & BANK-BASED TEST BUILDER
+  // =========================================================================
+  router.get(
+    '/academic/courses/:courseId/exercise-bank',
+    requireProfessor((req, res, prof) => {
+      const list = listExerciseBank(req.params.courseId, prof.uid);
+      if (!list) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      res.json({ exercises: list });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/exercise-bank',
+    requireProfessor((req, res, prof) => {
+      const b = req.body ?? {};
+      const result = addBankExercise({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        title: String(b.title ?? ''),
+        text: String(b.text ?? ''),
+        maxMarks: Number(b.maxMarks),
+        estimatedMinutes: Number(b.estimatedMinutes),
+        cloAllocations: typeof b.cloAllocations === 'object' && b.cloAllocations ? b.cloAllocations : {},
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({ exercise: result.exercise });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/exercise-bank/import',
+    requireProfessor((req, res, prof) => {
+      const added = importExerciseBankFromAssessments(req.params.courseId, prof.uid);
+      if (added === null) {
+        res.status(403).json({ error: 'Only the course professor can import exercises (sign in with professor credentials).' });
+        return;
+      }
+      res.json({ added });
+    })
+  );
+
+  router.delete(
+    '/academic/courses/:courseId/exercise-bank/:exerciseId',
+    requireProfessor((req, res, prof) => {
+      const ok = deleteBankExercise(req.params.courseId, prof.uid, req.params.exerciseId);
+      if (!ok) {
+        res.status(404).json({ error: 'Exercise not found or access denied.' });
+        return;
+      }
+      res.json({ ok: true });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/exercise-bank/check',
+    requireProfessor((req, res, prof) => {
+      const list = listExerciseBank(req.params.courseId, prof.uid);
+      if (!list) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      const ids = Array.isArray(req.body?.exerciseIds) ? req.body.exerciseIds.map(String) : [];
+      const clos = Array.isArray(req.body?.intendedCloIds) ? req.body.intendedCloIds.map(String) : [];
+      res.json({ check: checkBankSelection(req.params.courseId, ids, clos, Number(req.body?.timeLimitMinutes) || 0) });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/exercise-bank/suggest',
+    deps.rateLimit('ai_bank', 15, 60_000),
+    requireProfessor(async (req, res, prof) => {
+      const list = listExerciseBank(req.params.courseId, prof.uid);
+      if (!list) {
+        res.status(404).json({ error: 'Course not found or access denied.' });
+        return;
+      }
+      const clos: string[] = Array.isArray(req.body?.intendedCloIds) ? req.body.intendedCloIds.map(String) : [];
+      const timeLimit = Number(req.body?.timeLimitMinutes);
+      const targetMarks = req.body?.targetMarks ? Number(req.body.targetMarks) : null;
+      if (!clos.length || !(timeLimit > 0)) {
+        res.status(400).json({ error: 'Choose at least one learning outcome and a time limit.' });
+        return;
+      }
+      let aiNote = '';
+      try {
+        const ai = await suggestExamFromBankWithGemini({
+          bank: getBankForAi(req.params.courseId),
+          intendedCloIds: clos,
+          timeLimitMinutes: timeLimit,
+          targetMarks,
+        });
+        const check = checkBankSelection(req.params.courseId, ai.exerciseIds, clos, timeLimit);
+        if (check.valid) {
+          res.json({ source: 'ai', rationale: ai.rationale, check });
+          return;
+        }
+        const problems = [
+          check.missingCloIds.length ? `it missed ${check.missingCloIds.join(', ')}` : '',
+          !check.withinTimeLimit ? `it needed ${check.totalMinutes} min (limit ${timeLimit})` : '',
+        ].filter(Boolean);
+        aiNote = `The AI proposal was rejected because ${problems.join(' and ') || 'it was empty'}.`;
+      } catch (err) {
+        aiNote = `AI unavailable (${err instanceof Error ? err.message.slice(0, 120) : 'error'}).`;
+      }
+      const fallback = suggestBankSelectionDeterministic(req.params.courseId, clos, timeLimit, targetMarks);
+      res.json({
+        source: 'deterministic',
+        rationale: fallback.valid
+          ? `${aiNote} The built-in selector found a combination that covers every intended outcome within ${timeLimit} minutes, preferring exercises not used before.`
+          : `${aiNote} No combination of bank exercises covers all intended outcomes within ${timeLimit} minutes. Increase the time limit, remove an outcome, or add shorter exercises to the bank.`,
+        check: fallback,
+      });
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/exercise-bank/create-test',
+    requireProfessor((req, res, prof) => {
+      const b = req.body ?? {};
+      const result = createTestFromBank({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        name: String(b.name ?? ''),
+        academicWeek: Number(b.academicWeek),
+        exerciseIds: Array.isArray(b.exerciseIds) ? b.exerciseIds.map(String) : [],
+        intendedCloIds: Array.isArray(b.intendedCloIds) ? b.intendedCloIds.map(String) : [],
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({ assessment: result.assessment });
     })
   );
 

@@ -1399,3 +1399,54 @@ STRICT GROUNDING RULES:
     ),
   };
 }
+
+// =========================================================================
+// Exercise-bank test composition (AI chooses ONLY among professor-authored bank exercises;
+// the server validates every constraint deterministically afterwards).
+// =========================================================================
+const bankSelectionValidator = z.object({
+  exerciseIds: z.array(z.string()),
+  rationale: zLooseString,
+});
+
+export async function suggestExamFromBankWithGemini(params: {
+  bank: Array<{ id: string; title: string; maxMarks: number; minutes: number; cloIds: string[]; previouslyUsed: boolean }>;
+  intendedCloIds: string[];
+  timeLimitMinutes: number;
+  targetMarks?: number | null;
+}): Promise<{ exerciseIds: string[]; rationale: string }> {
+  const systemInstruction =
+    'You assemble a paper examination ONLY by selecting from a professor-authored exercise bank. ' +
+    'Never invent, rewrite or modify exercises. Return only IDs that appear in the bank list.';
+  const prompt = [
+    'Select a combination of exercises that:',
+    `1. Covers EVERY intended learning outcome: ${params.intendedCloIds.join(', ') || '(none specified)'}.`,
+    `2. Has a total estimated time of AT MOST ${params.timeLimitMinutes} minutes (sum of "minutes").`,
+    params.targetMarks ? `3. Totals as close as possible to ${params.targetMarks} marks without exceeding it.` : '3. Uses the time available sensibly.',
+    '4. Prefers exercises not previously used (previouslyUsed=false) when alternatives exist.',
+    '5. Avoids redundant exercises that add no intended outcome coverage unless needed for marks.',
+    'Explain your choice briefly in "rationale" (max 3 sentences).',
+    '',
+    'EXERCISE BANK (JSON):',
+    JSON.stringify(params.bank),
+  ].join('\n');
+  const raw = await callAcademicJson({
+    systemInstruction,
+    parts: [{ text: prompt }],
+    validator: bankSelectionValidator,
+    timeoutMs: 40_000,
+    schema: {
+      type: Type.OBJECT,
+      properties: {
+        exerciseIds: { type: Type.ARRAY, items: { type: Type.STRING } },
+        rationale: { type: Type.STRING },
+      },
+      required: ['exerciseIds', 'rationale'],
+    },
+  });
+  const known = new Set(params.bank.map((b) => b.id));
+  return {
+    exerciseIds: [...new Set(raw.exerciseIds.filter((id: string) => known.has(id)))],
+    rationale: String(raw.rationale || '').slice(0, 800),
+  };
+}

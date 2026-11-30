@@ -25,6 +25,7 @@ import {
 import { BrandLogo } from '../components/BrandLogo';
 import { TopNav } from '../components/TopNav';
 import { AssessmentsTab } from '../components/academic/AssessmentsTab';
+import { ExerciseBankTab } from '../components/academic/ExerciseBankTab';
 import { BrandAssetsPanel } from '../components/academic/BrandAssetsPanel';
 import { CourseCreatorModal } from '../components/academic/CourseCreatorModal';
 import { LearningOutcomesTab } from '../components/academic/LearningOutcomesTab';
@@ -63,6 +64,7 @@ type CourseWorkspaceTab =
   | 'students'
   | 'progress'
   | 'assessments'
+  | 'bank'
   | 'live_quizzes'
   | 'outcomes'
   | 'reports';
@@ -726,6 +728,7 @@ export function ProfessorPortalPage() {
                         ['students', 'Students', Users],
                         ['progress', 'Teaching Progress', Calendar],
                         ['assessments', 'Assessments', ClipboardList],
+                        ['bank', 'Exercise Bank', BookOpen],
                         ['live_quizzes', 'Live Quizzes', Radio],
                         ['outcomes', 'Learning Outcomes', Target],
                         ['reports', 'Reports', BarChart3],
@@ -1075,6 +1078,14 @@ export function ProfessorPortalPage() {
                         </div>
                       </div>
                     </div>
+                  )}
+
+                  {courseTab === 'bank' && (
+                    <ExerciseBankTab
+                      course={activeCourse}
+                      getAuthHeaders={getTeacherAuthHeaders}
+                      onRefresh={() => loadCourseBundle(activeCourse.id)}
+                    />
                   )}
 
                   {/* TAB 7: LEARNING OUTCOMES */}
