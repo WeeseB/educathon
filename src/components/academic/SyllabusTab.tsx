@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  ExternalLink,
   FileText,
   Info,
   Save,
@@ -97,18 +96,6 @@ export const SyllabusTab: React.FC<SyllabusTabProps> = ({ course, onUpdateCourse
             <p className="text-xs text-slate-500">Textbook: {course.textbook}</p>
           )}
         </div>
-
-        {docRef?.publicDemoAssetUrl && (
-          <a
-            href={docRef.publicDemoAssetUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 text-white text-xs font-semibold shrink-0"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            Open Original Syllabus PDF
-          </a>
-        )}
       </div>
 
       {/* Flagged Source Inconsistencies */}

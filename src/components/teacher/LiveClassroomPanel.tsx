@@ -112,14 +112,6 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
               <span>{session.topic}</span>
               <span>·</span>
               <span>{session.educationalLevel}</span>
-              {session.isDemo && (
-                <>
-                  <span>·</span>
-                  <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                    Interactive Demo Session
-                  </span>
-                </>
-              )}
             </div>
             <h2 className="text-2xl font-display font-bold text-slate-900 dark:text-slate-50 tracking-tight">
               {session.title}

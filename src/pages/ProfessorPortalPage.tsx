@@ -33,6 +33,7 @@ import { ReportsTab } from '../components/academic/ReportsTab';
 import { StudentsTab } from '../components/academic/StudentsTab';
 import { SyllabusTab } from '../components/academic/SyllabusTab';
 import { TeachingProgressTab } from '../components/academic/TeachingProgressTab';
+import { StaffPasswordChangeCard, StaffSignInCard } from '../components/auth/StaffAuthCards';
 import { useApp, type AppLocale } from '../context/AppContext';
 import type {
   AssessmentRubric,
@@ -112,16 +113,13 @@ interface FullCourseBundle {
 export function ProfessorPortalPage() {
   const navigate = useNavigate();
   const {
+    staffIdentity,
+    isStaffAuthenticated,
     isTeacherAuthenticated,
-    isDemoTeacher,
     teacherDisplayName,
     authReady,
-    authError,
-    signInWithGoogle,
-    signInDemoProfessor,
     signOutAll,
     getTeacherAuthHeaders,
-    launchInteractiveDemo,
     theme,
     toggleTheme,
     locale,
@@ -137,13 +135,6 @@ export function ProfessorPortalPage() {
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
-
-  // Auth screen credential form
-  const [showCredForm, setShowCredForm] = useState(false);
-  const [profEmail, setProfEmail] = useState('prof.entrepreneurship@uls.demo');
-  const [profPassword, setProfPassword] = useState('demo-professor-2026');
-  const [authBusy, setAuthBusy] = useState(false);
-  const [liveQuizBusy, setLiveQuizBusy] = useState(false);
 
   const loadCourseList = useCallback(async () => {
     setLoadingCourses(true);
@@ -240,42 +231,7 @@ export function ProfessorPortalPage() {
     await loadCourseList();
   };
 
-  const handleDemoProfessorLaunch = async () => {
-    setAuthBusy(true);
-    try {
-      await signInDemoProfessor({ oneClickDemo: true });
-    } finally {
-      setAuthBusy(false);
-    }
-  };
 
-  const handleDemoCredLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthBusy(true);
-    try {
-      await signInDemoProfessor({ email: profEmail, password: profPassword });
-    } finally {
-      setAuthBusy(false);
-    }
-  };
-
-  const handleLaunchCourseLiveQuiz = async () => {
-    setLiveQuizBusy(true);
-    try {
-      const session = await launchInteractiveDemo();
-      if (session && bundle) {
-        const headers = await getTeacherAuthHeaders();
-        await fetch(`/api/academic/courses/${bundle.course.id}/live-sessions`, {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ sessionId: session.id }),
-        });
-      }
-      navigate('/live-studio');
-    } finally {
-      setLiveQuizBusy(false);
-    }
-  };
 
   // Sync sidebar clicks cleanly with course tabs
   const handleSidebarSelect = (section: SidebarSection) => {
@@ -302,111 +258,40 @@ export function ProfessorPortalPage() {
     );
   }
 
-  if (!isTeacherAuthenticated) {
+  if (!isStaffAuthenticated) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
         <TopNav />
         <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
-          <div className="grid gap-8 lg:grid-cols-5">
-            <div className="lg:col-span-3 rounded-2xl border border-slate-200 bg-white p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-              <BrandLogo variant="main" size="md" showTagline />
-              <h1 className="mt-6 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                Professor Academic Workspace
-              </h1>
-              <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                Manage persistent university courses, review AI-assisted syllabus extractions, align paper
-                examinations to verbatim CLOs and PLOs, enter exercise-level grades, and generate
-                evidence-backed Course Assessment Reports.
-              </p>
-
-              {authError && (
-                <div className="mt-4 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
-                  {authError}
-                </div>
-              )}
-
-              <div className="mt-6 space-y-3">
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void handleDemoProfessorLaunch()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-950 px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-900 disabled:opacity-50 dark:bg-indigo-600 dark:hover:bg-indigo-500"
-                >
-                  <BookOpen className="h-4 w-4 text-teal-400" />
-                  {authBusy ? 'Opening Workspace…' : 'Launch MGT 440 Demonstration Course (1-Click)'}
-                </button>
-
-                <button
-                  type="button"
-                  disabled={authBusy}
-                  onClick={() => void signInWithGoogle()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-800 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-                >
-                  Sign in with Institutional Google Account
-                </button>
-              </div>
-
-              <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowCredForm((v) => !v)}
-                  className="text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300"
-                >
-                  {showCredForm ? 'Hide' : 'Or sign in with Demonstration Professor credentials'}
-                </button>
-
-                {showCredForm && (
-                  <form onSubmit={(e) => void handleDemoCredLogin(e)} className="mt-3 space-y-2.5">
-                    <input
-                      type="email"
-                      required
-                      value={profEmail}
-                      onChange={(e) => setProfEmail(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-                      placeholder="Professor email"
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={profPassword}
-                      onChange={(e) => setProfPassword(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-                      placeholder="Password"
-                    />
-                    <button
-                      type="submit"
-                      disabled={authBusy}
-                      className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-600"
-                    >
-                      Sign In
-                    </button>
-                  </form>
-                )}
-              </div>
+          <div className="grid gap-8 lg:grid-cols-5 items-start">
+            <div className="lg:col-span-3">
+              <StaffSignInCard
+                heading="Professor Academic Workspace"
+                description="Sign in with the institutional email and password issued by your university or school IT department to manage syllabi, examination alignments, grades, and Course Assessment Reports."
+              />
             </div>
 
             <div className="lg:col-span-2 flex flex-col justify-between rounded-2xl border border-indigo-200 bg-indigo-950 p-6 text-white">
               <div>
                 <span className="inline-block rounded-md bg-teal-500/20 px-2.5 py-1 text-[11px] font-semibold text-teal-300">
-                  Reference Course Included
+                  Course Workflow
                 </span>
-                <h2 className="mt-3 text-lg font-bold">MGT 440 — Entrepreneurship</h2>
+                <h2 className="mt-3 text-lg font-bold">Built for Real Academic Courses</h2>
                 <p className="mt-1 text-xs text-indigo-200">
-                  Université La Sagesse · Faculty of Economics and Business Administration · Fall 2026
+                  Set up your course workspace in minutes and track student outcome mastery all semester.
                 </p>
                 <ul className="mt-4 space-y-2 text-xs text-indigo-100">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    8 verbatim CLOs + 6 Common & 3 Management PLOs with exact p. 4 alignment matrix
+                    Import PDF or DOCX syllabi with verbatim CLO, PLO, and weekly schedule extraction
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    15-week semester schedule with 3 real syllabus inconsistencies transparently flagged
+                    Import student rosters via Excel or CSV and align paper exams to course outcomes
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    24 synthetic students, Demo Test 1 & Test 2 (CLO2 reassessment +40 pp), and
-                    Illustrative Project Rubric
+                    Track reassessment gains, run live diagnostic quizzes, and export Course Reports
                   </li>
                 </ul>
               </div>
@@ -418,6 +303,17 @@ export function ProfessorPortalPage() {
               </div>
             </div>
           </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (staffIdentity?.mustChangePassword) {
+    return (
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
+        <TopNav />
+        <main className="mx-auto max-w-4xl px-4 py-12 sm:px-6">
+          <StaffPasswordChangeCard />
         </main>
       </div>
     );
@@ -510,8 +406,8 @@ export function ProfessorPortalPage() {
             <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
               {teacherDisplayName}
             </div>
-            <div className="text-[11px] text-slate-500">
-              {isDemoTeacher ? 'Demonstration Professor Mode' : 'Authenticated Professor'}
+            <div className="truncate text-[11px] text-slate-500">
+              {staffIdentity?.institutionName || 'Authenticated Professor'}
             </div>
             <button
               type="button"
@@ -627,11 +523,6 @@ export function ProfessorPortalPage() {
                         <span className="rounded bg-indigo-950 px-2 py-0.5 text-xs font-bold text-white dark:bg-indigo-600">
                           {c.courseCode}
                         </span>
-                        {c.isDemonstrationCourse && (
-                          <span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                            DEMO COURSE
-                          </span>
-                        )}
                       </div>
                       <h3 className="mt-2.5 text-base font-bold text-slate-900 dark:text-white">
                         {c.courseTitle}
@@ -670,9 +561,21 @@ export function ProfessorPortalPage() {
             <>
               {loadingCourses || loadingBundle || !bundle || !activeCourse || !analytics ? (
                 <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
-                  {loadingCourses || loadingBundle
-                    ? 'Loading course workspace…'
-                    : 'No course selected. Create your first course to get started.'}
+                  {loadingCourses || loadingBundle ? (
+                    'Loading course workspace…'
+                  ) : (
+                    <div className="space-y-4">
+                      <p>No course selected yet. Create your first course to get started.</p>
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateModal(true)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Create Your First Course
+                      </button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-6">
@@ -687,11 +590,6 @@ export function ProfessorPortalPage() {
                           {activeCourse.academicTerm} · {activeCourse.section} · Week{' '}
                           {activeCourse.currentWeek} of {activeCourse.totalWeeks}
                         </span>
-                        {activeCourse.isDemonstrationCourse && (
-                          <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">
-                            Official MGT 440 Syllabus + Synthetic Demo Marks
-                          </span>
-                        )}
                       </div>
                       <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
                         {activeCourse.courseTitle}
@@ -756,19 +654,6 @@ export function ProfessorPortalPage() {
                   {/* TAB 1: COURSE OVERVIEW */}
                   {courseTab === 'overview' && (
                     <div className="space-y-6">
-                      {activeCourse.isDemonstrationCourse && (
-                        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-200">
-                          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-                          <div>
-                            <strong>Official Reference Syllabus & Synthetic Demo Data:</strong> Course
-                            metadata, verbatim 8 CLOs, 6 Common + 3 Management PLOs, alignment matrix, and
-                            15-week schedule come verbatim from the Université La Sagesse MGT 440 Fall 2026
-                            syllabus PDF. The 24 enrolled students, Demo Test 1, Demo Test 2, and Final
-                            Project Rubric scores are clearly labeled synthetic data to demonstrate
-                            reassessment improvement (+40 pp on CLO2) and privacy controls.
-                          </div>
-                        </div>
-                      )}
 
                       {/* KPI Pulse Strip */}
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -1034,14 +919,6 @@ export function ProfessorPortalPage() {
                             >
                               Open Live Quiz Studio <ArrowRight className="h-3.5 w-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              disabled={liveQuizBusy}
-                              onClick={() => void handleLaunchCourseLiveQuiz()}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3.5 py-2 text-xs font-semibold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200"
-                            >
-                              {liveQuizBusy ? 'Launching…' : 'Launch & Link Demo Quiz to Course'}
-                            </button>
                           </div>
                         </div>
 
@@ -1052,8 +929,7 @@ export function ProfessorPortalPage() {
                           {activeCourse.linkedLiveSessionIds.length === 0 ? (
                             <p className="mt-2 text-xs text-slate-500">
                               No live diagnostic sessions have been linked to {activeCourse.courseCode} yet.
-                              Launch a demo session or open the Live Quiz Studio to run an in-class concept
-                              check.
+                              Open the Live Quiz Studio to create and run an in-class concept check.
                             </p>
                           ) : (
                             <ul className="mt-3 space-y-2 text-xs">
@@ -1116,6 +992,7 @@ export function ProfessorPortalPage() {
 
       {showCreateModal && (
         <CourseCreatorModal
+          defaultInstitutionName={staffIdentity?.institutionName}
           onClose={() => setShowCreateModal(false)}
           getAuthHeaders={getTeacherAuthHeaders}
           onCreated={(created) => {

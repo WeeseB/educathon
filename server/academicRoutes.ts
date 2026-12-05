@@ -7,15 +7,15 @@ import {
   extractRubricWithGemini,
   extractSyllabusWithGemini,
   generateCourseReportCommentaryWithGemini,
-} from './academicGemini';
+} from './academicGemini.ts';
 import {
   appendAuditLog,
-  authenticateDemoProfessor,
   authenticateStudentAccount,
+  changeStudentOwnPassword,
   commitGradeImport,
   createCourseRecord,
   createOrUpdateAssessment,
-  demoUniversityIdentityProvider,
+  DEFAULT_INSTITUTION_ID,
   enrollSingleStudent,
   exportCourseReportXlsx,
   generateAssessmentGradeTemplateXlsx,
@@ -23,7 +23,6 @@ import {
   getCourseAnalytics,
   getFullCourseBundleForProfessor,
   getStudentCourseWorkspace,
-  issueDemoProfessorSession,
   linkLiveSessionToCourse,
   listExerciseBank,
   addBankExercise,
@@ -34,7 +33,6 @@ import {
   suggestBankSelectionDeterministic,
   createTestFromBank,
   listCoursesForProfessor,
-  listDemoStudentProfiles,
   listEnrolledCoursesForStudent,
   previewGradeImport,
   previewRosterImport,
@@ -42,16 +40,13 @@ import {
   saveRubric,
   saveRubricEvaluation,
   setAssessmentReleaseStatus,
+  setCourseStudentPassword,
+  universityIdentityProvider,
   updateCourseRecord,
   updateEnrolmentStatus,
   verifyStudentAccountToken,
   type AuthenticatedStudentIdentity,
-} from './academicStore';
-import {
-  DEMO_PROFESSOR_EMAIL,
-  DEMO_STUDENT_PASSWORD,
-  MGT440_INSTITUTION_ID,
-} from './demo/mgt440Demo';
+} from './academicStore.ts';
 
 const ALLOWED_DOC_MIMES = new Set([
   'application/pdf',
@@ -84,7 +79,14 @@ const upload = multer({
 });
 
 export interface AcademicRouterDeps {
-  resolveTeacherAuth: (req: Request) => Promise<{ uid: string; isDemo: boolean; displayName?: string } | null>;
+  resolveTeacherAuth: (
+    req: Request
+  ) => Promise<{
+    uid: string;
+    displayName?: string;
+    institutionId?: string;
+    institutionName?: string;
+  } | null>;
   rateLimit: (
     keyPrefix: string,
     maxRequests: number,
@@ -99,20 +101,24 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     handler: (
       req: Request,
       res: Response,
-      prof: { uid: string; isDemo: boolean; displayName: string }
+      prof: { uid: string; displayName: string; institutionId: string; institutionName: string }
     ) => Promise<void> | void
   ) {
     return async (req: Request, res: Response) => {
       try {
         const auth = await deps.resolveTeacherAuth(req);
         if (!auth) {
-          res.status(401).json({ error: 'Professor authentication required.' });
+          res.status(401).json({
+            error:
+              'Professor authentication required. Sign in with your institutional credentials.',
+          });
           return;
         }
         await handler(req, res, {
           uid: auth.uid,
-          isDemo: auth.isDemo,
           displayName: auth.displayName || 'Professor',
+          institutionId: auth.institutionId || DEFAULT_INSTITUTION_ID,
+          institutionName: auth.institutionName || 'University Institution',
         });
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
@@ -125,7 +131,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
       req: Request,
       res: Response,
       student: AuthenticatedStudentIdentity
-    ) => Promise<void> | void
+    ) => Promise<void> | void,
+    options?: { allowMustChangePassword?: boolean }
   ) {
     return async (req: Request, res: Response) => {
       try {
@@ -138,6 +145,13 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
           });
           return;
         }
+        if (student.mustChangePassword && !options?.allowMustChangePassword) {
+          res.status(403).json({
+            code: 'PASSWORD_CHANGE_REQUIRED',
+            error: 'Please set a new personal password before accessing your courses.',
+          });
+          return;
+        }
         await handler(req, res, student);
       } catch (err) {
         res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
@@ -146,45 +160,17 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
   }
 
   // =========================================================================
-  // 1. AUTHENTICATION (Demo University Student Identity & Demo Professor)
+  // 1. AUTHENTICATION (Institutional Student Identity)
   // =========================================================================
   router.get('/auth/providers', (_req, res) => {
     res.json({
       studentIdentityProvider: {
-        id: demoUniversityIdentityProvider.providerId,
-        label: demoUniversityIdentityProvider.label,
-        isInstitutionalSsoActive: demoUniversityIdentityProvider.isInstitutionalSsoActive,
+        id: universityIdentityProvider.providerId,
+        label: universityIdentityProvider.label,
+        isInstitutionalSsoActive: universityIdentityProvider.isInstitutionalSsoActive,
         supportedFutureProviders: ['Institutional OIDC', 'SAML 2.0', 'Authorized Moodle OAuth'],
       },
-      demoProfiles: listDemoStudentProfiles(),
-      demoStudentDefaultPasswordHint: DEMO_STUDENT_PASSWORD,
-      demoProfessorEmail: DEMO_PROFESSOR_EMAIL,
-      institutionId: MGT440_INSTITUTION_ID,
     });
-  });
-
-  router.post('/auth/professor/demo', deps.rateLimit('auth_prof', 30, 60_000), (req, res) => {
-    // Support either credential login or 1-click Hackathon Demonstration Professor launch
-    if (req.body?.oneClickDemo === true) {
-      const sess = issueDemoProfessorSession();
-      res.json(sess);
-      return;
-    }
-    const schema = z.object({
-      email: z.string().email(),
-      password: z.string().min(4).max(128),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Enter a valid email and password.' });
-      return;
-    }
-    const result = authenticateDemoProfessor(parsed.data.email, parsed.data.password);
-    if (!result) {
-      res.status(401).json({ error: 'Invalid demonstration professor credentials.' });
-      return;
-    }
-    res.json(result);
   });
 
   router.post('/auth/student/login', deps.rateLimit('auth_student', 40, 60_000), (req, res) => {
@@ -211,9 +197,41 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
 
   router.get(
     '/auth/student/me',
-    requireStudent((_req, res, student) => {
-      res.json({ identity: student });
-    })
+    requireStudent(
+      (_req, res, student) => {
+        res.json({ identity: student });
+      },
+      { allowMustChangePassword: true }
+    )
+  );
+
+  router.post(
+    '/auth/student/change-password',
+    deps.rateLimit('auth_student_pw', 20, 60_000),
+    requireStudent(
+      (req, res, student) => {
+        const schema = z.object({
+          currentPassword: z.string().min(1).max(128),
+          newPassword: z.string().min(8).max(128),
+        });
+        const parsed = schema.safeParse(req.body);
+        if (!parsed.success) {
+          res.status(400).json({ error: 'Enter your current password and a strong new password.' });
+          return;
+        }
+        const result = changeStudentOwnPassword({
+          userId: student.userId,
+          currentPassword: parsed.data.currentPassword,
+          newPassword: parsed.data.newPassword,
+        });
+        if (!result.ok) {
+          res.status(400).json({ error: result.error });
+          return;
+        }
+        res.json(result);
+      },
+      { allowMustChangePassword: true }
+    )
   );
 
   // =========================================================================
@@ -258,8 +276,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         ownerId: prof.uid,
         ownerName: prof.displayName,
         courseInput: {
-          institutionId: String(body.institutionId || MGT440_INSTITUTION_ID),
-          institutionName: String(body.institutionName || 'University Institution').trim(),
+          institutionId: prof.institutionId,
+          institutionName: String(body.institutionName || prof.institutionName).trim(),
           faculty: String(body.faculty || '').trim(),
           department: String(body.department || '').trim(),
           programme: String(body.programme || '').trim(),
@@ -398,6 +416,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         lastName: z.string().trim().min(1).max(80),
         email: z.string().trim().max(160).optional(),
         groupName: z.string().trim().max(80).optional(),
+        initialPassword: z.string().trim().max(128).optional(),
+        mustChangePassword: z.boolean().optional(),
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
@@ -415,6 +435,37 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         return;
       }
       res.status(201).json(result);
+    })
+  );
+
+  router.post(
+    '/academic/courses/:courseId/students/:studentUserId/reset-password',
+    deps.rateLimit('prof_stu_pw', 30, 60_000),
+    requireProfessor((req, res, prof) => {
+      const schema = z.object({
+        temporaryPassword: z.string().trim().min(8).max(128),
+        mustChangePassword: z.boolean().optional().default(true),
+      });
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          error: 'Temporary password must be at least 8 characters and include letters and numbers.',
+        });
+        return;
+      }
+      const result = setCourseStudentPassword({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+        studentUserId: req.params.studentUserId,
+        temporaryPassword: parsed.data.temporaryPassword,
+        mustChangePassword: parsed.data.mustChangePassword,
+      });
+      if (!result.ok) {
+        res.status(400).json({ error: result.error });
+        return;
+      }
+      res.json(result);
     })
   );
 

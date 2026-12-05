@@ -3,19 +3,14 @@ import fs from 'fs';
 import path from 'path';
 import type { Response as ExpressResponse } from 'express';
 import {
-  BUILTIN_QUESTIONS,
-  buildSyntheticDemoDataset,
-  DEMO_PRESETS,
-} from '../src/data/curatedQuestions';
-import {
   aggregateClassroomAnalytics,
   getMisconceptionMetadata,
   normalizeMisconceptionId,
-} from '../src/lib/misconceptionEngine';
+} from '../src/lib/misconceptionEngine.ts';
 import {
   applySessionTransition,
   validateResponseSubmissionWindow,
-} from '../src/lib/classroomStateMachine';
+} from '../src/lib/classroomStateMachine.ts';
 import type {
   ClassroomAnalyticsReport,
   ClassroomParticipant,
@@ -29,31 +24,20 @@ import type {
   ReleasedQuestionSummary,
   SessionState,
   StudentResponse,
-} from '../src/types/domain';
+} from '../src/types/domain.ts';
 
-// Session token signing key: read from process.env with cryptographically secure in-memory fallback
-// Session signing key: SESSION_SECRET env var, else a key persisted under ./data so restarts keep users signed in.
-function loadSigningSecret(): string {
-  if (process.env.SESSION_SECRET) return process.env.SESSION_SECRET;
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('SESSION_SECRET must be set in production.');
-  }
-  const p = path.resolve(process.cwd(), 'data', 'session-secret.key');
-  try {
-    return fs.readFileSync(p, 'utf8').trim();
-  } catch {
-    const s = crypto.randomBytes(32).toString('hex');
-    fs.mkdirSync(path.dirname(p), { recursive: true });
-    fs.writeFileSync(p, s, { encoding: 'utf8', mode: 0o600 });
-    return s;
-  }
-}
-const SIGNING_SECRET = loadSigningSecret();
+// Session token signing key: read from process.env with cryptographically secure in-memory fallback (never written to disk)
+const SIGNING_SECRET: string =
+  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ? process.env.SESSION_SECRET.trim()
+    : crypto.randomBytes(32).toString('hex');
 
 export interface SignedTokenPayload {
-  role: 'student' | 'demo_teacher';
-  sub: string; // participantId or demoTeacherId
+  role: 'student' | 'platform_admin' | 'institution_admin' | 'professor';
+  sub: string; // participantId, student userId, or staff account ID
   sessionId?: string;
+  institutionId?: string;
+  tokenVersion?: number;
   iat: number;
   exp: number;
 }
@@ -175,11 +159,6 @@ interface SessionRuntime {
 const sessionsById = new Map<string, SessionRuntime>();
 const sessionIdByCode = new Map<string, string>();
 const questionBankStore = new Map<string, DiagnosticQuestion>();
-
-// Preload built-in questions into bank
-for (const q of BUILTIN_QUESTIONS) {
-  questionBankStore.set(q.id, q);
-}
 
 function generateShortCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -398,48 +377,6 @@ export function createSessionRecord(input: {
 
   return { session, questions: resolvedQuestions };
 }
-
-export function createDemoSessionForPreset(ownerId: string, presetId?: string): {
-  session: ClassroomSession;
-  questions: DiagnosticQuestion[];
-} {
-  const preset = DEMO_PRESETS.find((p) => p.id === presetId) ?? DEMO_PRESETS[0];
-  return createSessionRecord({
-    ownerId,
-    ownerName: 'Demo Educator',
-    title: preset.title,
-    subject: preset.subject,
-    topic: preset.topic,
-    educationalLevel: preset.educationalLevel,
-    className: 'Live Demonstration Room',
-    learningObjectives: preset.learningObjectives,
-    confidenceEnabled: true,
-    questionIds: preset.questionIds,
-    isDemo: true,
-  });
-}
-
-// Seed a persistent quick-join demo classroom on server start so `DEMO26` is always joinable for instant testing
-const INITIAL_DEMO_OWNER = 'prof-demo-uls'; // DEMO_PROFESSOR_UID: the credentialed demo professor runs DEMO26
-export function ensureDefaultDemoSession(): void {
-  if (sessionIdByCode.has('DEMO26')) return;
-  createSessionRecord({
-    ownerId: INITIAL_DEMO_OWNER,
-    ownerName: 'Demo Educator',
-    title: DEMO_PRESETS[0].title,
-    subject: DEMO_PRESETS[0].subject,
-    topic: DEMO_PRESETS[0].topic,
-    educationalLevel: DEMO_PRESETS[0].educationalLevel,
-    className: 'Educathon Live Showcase',
-    learningObjectives: DEMO_PRESETS[0].learningObjectives,
-    confidenceEnabled: true,
-    questionIds: DEMO_PRESETS[0].questionIds,
-    isDemo: true,
-    forcedCode: 'DEMO26',
-    forcedId: 'sess-demo-2026',
-  });
-}
-ensureDefaultDemoSession();
 
 export function listTeacherSessions(ownerId: string): Array<
   ClassroomSession & { participantCount: number; responseCount: number; questionCount: number }
@@ -894,24 +831,10 @@ export function registerInterventionRecord(input: {
 
 export function getTeacherAnalytics(
   sessionId: string,
-  ownerId: string,
-  datasetMode: 'live' | 'synthetic_demo'
+  ownerId: string
 ): ClassroomAnalyticsReport | null {
   const rt = sessionsById.get(sessionId);
   if (!rt || rt.session.ownerId !== ownerId) return null;
-
-  if (datasetMode === 'synthetic_demo') {
-    const mathQuestions = BUILTIN_QUESTIONS.filter((q) => q.topic === 'Order of Operations');
-    const demoData = buildSyntheticDemoDataset(sessionId);
-    return aggregateClassroomAnalytics({
-      sessionId,
-      datasetSource: 'synthetic_demo',
-      questions: mathQuestions,
-      participants: demoData.participants,
-      responses: demoData.responses,
-      interventions: demoData.interventions,
-    });
-  }
 
   return aggregateClassroomAnalytics({
     sessionId,
@@ -926,7 +849,7 @@ export function getTeacherAnalytics(
 export function resetOrDeleteSession(input: {
   sessionId: string;
   ownerId: string;
-  action: 'reset_demo' | 'delete';
+  action: 'reset' | 'delete';
 }): { ok: true } | { ok: false; status: number; error: string } {
   const rt = sessionsById.get(input.sessionId);
   if (!rt) return { ok: false, status: 404, error: 'Session not found.' };
@@ -985,6 +908,34 @@ export function saveToQuestionBank(ownerId: string, question: DiagnosticQuestion
   };
   questionBankStore.set(saved.id, saved);
   return saved;
+}
+
+export function reassignTeacherSessions(
+  oldOwnerId: string,
+  newOwnerId: string,
+  newOwnerName: string
+): number {
+  let transferred = 0;
+  for (const rt of sessionsById.values()) {
+    if (rt.session.ownerId === oldOwnerId) {
+      rt.session = {
+        ...rt.session,
+        ownerId: newOwnerId,
+        ownerName: newOwnerName,
+        updatedAt: new Date().toISOString(),
+      };
+      rt.questions = rt.questions.map((q) =>
+        q.ownerId === oldOwnerId ? { ...q, ownerId: newOwnerId } : q
+      );
+      transferred += 1;
+    }
+  }
+  for (const [id, q] of questionBankStore.entries()) {
+    if (q.ownerId === oldOwnerId) {
+      questionBankStore.set(id, { ...q, ownerId: newOwnerId });
+    }
+  }
+  return transferred;
 }
 
 export function getPublicPresentationAnalytics(sessionId: string): {

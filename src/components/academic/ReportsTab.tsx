@@ -13,7 +13,6 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  AlertTriangle,
   Download,
   FileSpreadsheet,
   Info,
@@ -300,19 +299,6 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             <div>Generated: {new Date(analytics.computedAt).toLocaleDateString()}</div>
           </div>
         </div>
-
-        {/* Demo Data Transparency Notice */}
-        {course.isDemonstrationCourse && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <strong>Demonstration Course Disclosure:</strong> Syllabus metadata, verbatim CLOs, PLOs,
-              alignment matrix, and 15-week schedule originate from the official Université La Sagesse MGT 440
-              Fall 2026 syllabus. Student roster, examination items, rubric scores, and marks are synthetic
-              demonstration data for workflow illustration only.
-            </div>
-          </div>
-        )}
 
         {/* Section 1: Course & Teaching Coverage Summary */}
         <section className="print-break-inside-avoid">

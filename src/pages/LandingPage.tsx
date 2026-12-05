@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   BarChart3,
@@ -15,25 +15,8 @@ import {
 } from 'lucide-react';
 import { TopNav } from '../components/TopNav';
 import { BrandLogo } from '../components/BrandLogo';
-import { useApp } from '../context/AppContext';
 
 export const LandingPage: React.FC = () => {
-  const navigate = useNavigate();
-  const { signInDemoProfessor } = useApp();
-  const [launchingDemo, setLaunchingDemo] = useState(false);
-
-  const handleExploreDemo = async () => {
-    setLaunchingDemo(true);
-    try {
-      await signInDemoProfessor({ oneClickDemo: true });
-      navigate('/professor');
-    } catch {
-      navigate('/professor');
-    } finally {
-      setLaunchingDemo(false);
-    }
-  };
-
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
       <TopNav />
@@ -59,24 +42,15 @@ export const LandingPage: React.FC = () => {
               live diagnostic quizzes—without adding daily administrative overhead.
             </p>
 
-            {/* 4 Primary Entry Points */}
+            {/* Primary Entry Points */}
             <div className="flex flex-wrap items-center gap-3 pt-2">
-              <button
-                type="button"
-                onClick={handleExploreDemo}
-                disabled={launchingDemo}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-semibold text-sm transition-colors cursor-pointer disabled:opacity-60"
-              >
-                {launchingDemo ? 'Opening MGT 440 Demo...' : 'Explore Demonstration (MGT 440)'}
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
               <Link
                 to="/professor"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-indigo-400 text-slate-900 dark:text-white font-semibold text-sm transition-colors"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white font-semibold text-sm transition-colors"
               >
-                <BookOpen className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
+                <BookOpen className="w-4 h-4" />
                 Professor Login
+                <ArrowRight className="w-4 h-4" />
               </Link>
 
               <Link
@@ -118,17 +92,17 @@ export const LandingPage: React.FC = () => {
               <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-                    Reference Syllabus Demo
+                    Semester Outcome Overview
                   </p>
                   <h2 className="font-display font-bold text-lg text-slate-900 dark:text-white">
-                    MGT 440 — Entrepreneurship
+                    Course Learning Outcome Tracker
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    Université La Sagesse • Fall 2026 • Week 10 of 15
+                    Continuous Attainment &amp; Coverage Intelligence
                   </p>
                 </div>
                 <span className="text-xs font-mono font-semibold px-2.5 py-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                  8 CLOs • 9 PLOs
+                  CLO × PLO
                 </span>
               </div>
 
@@ -140,10 +114,10 @@ export const LandingPage: React.FC = () => {
                 </div>
 
                 {[
-                  { code: 'CLO1', label: 'Entrepreneurship foundations', pct: 86, status: 'Cumulative target met', tone: 'bg-teal-600' },
-                  { code: 'CLO2', label: 'Business startup regulations', pct: 83, delta: '+46 pp since Test 1', status: 'Target met on latest', tone: 'bg-indigo-600' },
-                  { code: 'CLO5', label: 'Business plan evaluation', pct: 65, status: 'Below target', tone: 'bg-amber-600' },
-                  { code: 'CLO4', label: 'Environmental & life cycle analysis', pct: null, status: 'Taught, not assessed', tone: 'bg-slate-300' },
+                  { code: 'CLO1', label: 'Core conceptual foundations', pct: 86, status: 'Cumulative target met', tone: 'bg-teal-600' },
+                  { code: 'CLO2', label: 'Regulatory & analytical frameworks', pct: 83, delta: '+46 pp since Test 1', status: 'Target met on latest', tone: 'bg-indigo-600' },
+                  { code: 'CLO5', label: 'Applied evaluation & synthesis', pct: 65, status: 'Below target', tone: 'bg-amber-600' },
+                  { code: 'CLO4', label: 'Systems & lifecycle analysis', pct: null, status: 'Taught, not assessed', tone: 'bg-slate-300' },
                 ].map((row) => (
                   <div key={row.code} className="space-y-1">
                     <div className="flex items-center justify-between text-xs">
@@ -278,9 +252,20 @@ export const LandingPage: React.FC = () => {
       {/* Footer */}
       <footer className="max-w-7xl mx-auto px-4 sm:px-6 py-10 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
         <BrandLogo variant="horizontal" size="sm" />
-        <p>
-          Academic learning outcome intelligence for professors & students • Operates alongside Moodle
-        </p>
+        <div className="flex flex-wrap items-center gap-4">
+          <p>
+            Academic learning outcome intelligence for professors &amp; students • Operates alongside Moodle
+          </p>
+          <span aria-hidden="true" className="hidden sm:inline text-slate-300 dark:text-slate-700">
+            |
+          </span>
+          <Link
+            to="/admin"
+            className="font-medium text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-400 transition-colors whitespace-nowrap"
+          >
+            Institution IT Console
+          </Link>
+        </div>
       </footer>
     </div>
   );

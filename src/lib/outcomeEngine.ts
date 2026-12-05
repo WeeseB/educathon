@@ -14,7 +14,7 @@ import type {
   StudentAssessmentGrade,
   StudentCloSummary,
   StudentProfile,
-} from '../types/academic';
+} from '../types/academic.ts';
 
 export function roundDisplay(value: number | null, decimals = 1): number | null {
   if (value === null || !Number.isFinite(value)) return null;

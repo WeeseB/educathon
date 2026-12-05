@@ -1174,14 +1174,6 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
 
               {activeRubric ? (
                 <div className="space-y-4">
-                  {activeRubric.isIllustrativeDemo && (
-                    <div className="rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 p-3 text-xs text-amber-900 dark:text-amber-200">
-                      <strong>Illustrative Demonstration Grid:</strong> This business plan rubric is
-                      a clearly labelled demonstration example—not an official FIBAA or ABET
-                      accreditation grid. Group scores remain distinct from individual contribution
-                      scores.
-                    </div>
-                  )}
 
                   {activeRubric.isGroupProject && distinctGroups.length > 0 && (
                     <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -1310,9 +1302,8 @@ export const AssessmentsTab: React.FC<AssessmentsTabProps> = ({
                 </div>
               ) : (
                 <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
-                  No rubric attached to this assessment yet. Select &ldquo;Final Entrepreneurship
-                  Project&rdquo; to inspect the illustrative MGT 440 rubric, or upload your own
-                  institutional rubric above.
+                  No rubric attached to this assessment yet. Upload your institutional rubric above
+                  to begin criterion-level scoring.
                 </div>
               )}
             </div>

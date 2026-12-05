@@ -1,4 +1,4 @@
-export type UserRole = 'professor' | 'student';
+export type UserRole = 'platform_admin' | 'institution_admin' | 'professor' | 'student';
 
 export type AcademicLevel =
   | 'Undergraduate'
@@ -185,6 +185,10 @@ export interface StudentProfile {
   firstName: string;
   lastName: string;
   email?: string;
+  accountStatus?: 'active' | 'suspended';
+  mustChangePassword?: boolean;
+  tokenVersion?: number;
+  hasConfiguredPassword?: boolean;
   isSyntheticDemo: boolean;
   demoArchetype?: 'improving' | 'persistent_gap' | 'insufficient_evidence' | 'consistently_strong' | 'standard' | 'withdrawn';
 }

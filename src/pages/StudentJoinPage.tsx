@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowRight, QrCode, ShieldCheck } from 'lucide-react';
 import { TopNav } from '../components/TopNav';
 
@@ -127,7 +127,7 @@ export const StudentJoinPage: React.FC = () => {
                 autoComplete="off"
                 autoCapitalize="characters"
                 maxLength={12}
-                placeholder="e.g. DEMO26"
+                placeholder="e.g. A7K4M2"
                 value={code}
                 onChange={(e) => {
                   setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
@@ -135,19 +135,6 @@ export const StudentJoinPage: React.FC = () => {
                 }}
                 className="w-full px-4 py-3 text-lg font-mono tracking-widest uppercase bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-600"
               />
-              <div className="mt-2 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-                <span>Want to test joining right away?</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCode('DEMO26');
-                    setError(null);
-                  }}
-                  className="font-mono font-medium text-indigo-700 dark:text-indigo-400 hover:underline"
-                >
-                  Use DEMO26
-                </button>
-              </div>
             </div>
 
             <div>
@@ -194,15 +181,6 @@ export const StudentJoinPage: React.FC = () => {
               session identifier, and your responses for this session. Individual answers are never
               publicly ranked.
             </p>
-          </div>
-
-          <div className="mt-4 text-center">
-            <Link
-              to="/careers"
-              className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-            >
-              Looking for Career Orientation instead? Explore Your Future →
-            </Link>
           </div>
         </div>
       </main>

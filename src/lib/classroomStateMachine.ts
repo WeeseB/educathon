@@ -1,4 +1,4 @@
-import type { ClassroomSession, SessionState } from '../types/domain';
+import type { ClassroomSession, SessionState } from '../types/domain.ts';
 
 const ALLOWED_TRANSITIONS: Record<SessionState, SessionState[]> = {
   CREATED: ['LOBBY', 'COMPLETED'],

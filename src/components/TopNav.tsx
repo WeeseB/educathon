@@ -5,7 +5,7 @@ import { BrandLogo } from './BrandLogo';
 
 export const TopNav: React.FC = () => {
   const location = useLocation();
-  const { isTeacherAuthenticated, isStudentAuthenticated } = useApp();
+  const { isTeacherAuthenticated, isStudentAuthenticated, isAdminAuthenticated } = useApp();
 
   const isActive = (prefix: string) =>
     prefix === '/' ? location.pathname === '/' : location.pathname.startsWith(prefix);
@@ -54,6 +54,18 @@ export const TopNav: React.FC = () => {
           >
             Join Live Quiz
           </Link>
+          {isAdminAuthenticated && (
+            <Link
+              to="/admin"
+              className={`whitespace-nowrap shrink-0 py-1 transition-colors hover:text-indigo-700 dark:hover:text-indigo-400 ${
+                isActive('/admin')
+                  ? 'text-indigo-700 dark:text-indigo-400 underline underline-offset-8 decoration-2'
+                  : ''
+              }`}
+            >
+              IT Admin Console
+            </Link>
+          )}
         </nav>
 
         <div className="flex items-center gap-2.5 shrink-0">

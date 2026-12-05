@@ -9,7 +9,7 @@ import {
   parseAiJson,
   zLooseString,
   zLooseStringArray,
-} from './gemini';
+} from './gemini.ts';
 import type {
   AlignmentAlert,
   AssessmentItem,
@@ -26,7 +26,7 @@ import type {
   ProgrammeOutcome,
   RubricCriterion,
   SyllabusInconsistency,
-} from '../src/types/academic';
+} from '../src/types/academic.ts';
 
 // CL-18: shared documented default (process.env.GEMINI_MODEL || 'gemini-3.8-flash').
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;

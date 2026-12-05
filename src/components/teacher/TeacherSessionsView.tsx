@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight,
   BarChart3,
   BookOpen,
   Check,
@@ -11,11 +10,9 @@ import {
   Plus,
   Presentation,
   Radio,
-  RotateCcw,
   Trash2,
   Users,
 } from 'lucide-react';
-import { DEMO_PRESETS } from '../../data/curatedQuestions';
 import type {
   ClassroomSession,
   DiagnosticQuestion,
@@ -55,9 +52,7 @@ interface OverviewProps {
   sessions: SessionSummaryRow[];
   activeSessionId: string | null;
   questionBankCount: number;
-  isDemoTeacher: boolean;
   onSelectSession: (sessionId: string, goToTab?: string) => void;
-  onLaunchPreset: (presetId: string) => Promise<void>;
   onNavigateTab: (tab: string) => void;
 }
 
@@ -65,12 +60,9 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
   sessions,
   activeSessionId,
   questionBankCount,
-  isDemoTeacher,
   onSelectSession,
-  onLaunchPreset,
   onNavigateTab,
 }) => {
-  const [launchingPreset, setLaunchingPreset] = useState<string | null>(null);
 
   const stats = useMemo(() => {
     const activeCount = sessions.filter((s) => s.session.state !== 'COMPLETED').length;
@@ -99,15 +91,6 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
   }, [sessions]);
 
   const activeRow = sessions.find((s) => s.session.id === activeSessionId) ?? sessions[0] ?? null;
-
-  const handlePreset = async (presetId: string) => {
-    setLaunchingPreset(presetId);
-    try {
-      await onLaunchPreset(presetId);
-    } finally {
-      setLaunchingPreset(null);
-    }
-  };
 
   return (
     <div className="space-y-8">
@@ -138,22 +121,6 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </button>
         </div>
       </div>
-
-      {isDemoTeacher && (
-        <div className="p-4 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="text-sm text-teal-900 dark:text-teal-200">
-            <span className="font-semibold">Interactive Demo Mode active.</span> Live students can join your classroom on real phones via QR code or session code. Switch to the Synthetic Demonstration Dataset inside Learning Analytics to inspect a full 16-student before/after intervention study.
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigateTab('analytics')}
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-800 dark:text-teal-300 hover:underline whitespace-nowrap shrink-0"
-          >
-            Open Analytics
-            <ArrowRight className="w-4 h-4" />
-          </button>
-        </div>
-      )}
 
       {/* 4 Primary KPI Metrics */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -261,7 +228,8 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
             No classroom sessions yet
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-            Create your own classroom session with custom or AI-assisted diagnostic items, or launch a prevalidated subject preset below.
+            Create your first classroom session with custom or AI-assisted diagnostic items to
+            generate a join code and collect live student responses.
           </p>
           <button
             type="button"
@@ -273,49 +241,6 @@ export const TeacherOverviewView: React.FC<OverviewProps> = ({
           </button>
         </section>
       )}
-
-      {/* Prevalidated Subject Presets */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-display font-bold text-slate-900 dark:text-slate-50">
-              Prevalidated Diagnostic Presets
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Launch a ready-to-run classroom session with curated misconception distractors in one click.
-            </p>
-          </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {DEMO_PRESETS.map((preset) => (
-            <div
-              key={preset.id}
-              className="p-5 rounded-xl bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 flex flex-col justify-between gap-4"
-            >
-              <div>
-                <p className="text-xs font-medium text-indigo-700 dark:text-indigo-400">
-                  {preset.label} · {preset.educationalLevel}
-                </p>
-                <h3 className="mt-1 text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                  {preset.title}
-                </h3>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {preset.description}
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={launchingPreset !== null}
-                onClick={() => void handlePreset(preset.id)}
-                className="inline-flex items-center justify-center gap-2 px-3.5 py-2 text-sm font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 rounded-lg transition-colors disabled:opacity-50"
-              >
-                <Play className="w-3.5 h-3.5" />
-                {launchingPreset === preset.id ? 'Launching...' : 'Launch Preset Session'}
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
     </div>
   );
 };
@@ -644,12 +569,6 @@ export const TeacherSessionsView: React.FC<SessionsManagerProps> = ({
                       <span>{row.session.topic}</span>
                       <span>·</span>
                       <span>{row.session.educationalLevel}</span>
-                      {row.session.isDemo && (
-                        <>
-                          <span>·</span>
-                          <span className="text-teal-700 dark:text-teal-400">Demo Preset</span>
-                        </>
-                      )}
                     </div>
                     <h3 className="mt-1 text-base font-display font-semibold text-slate-900 dark:text-slate-50 truncate">
                       {row.session.title}
@@ -704,27 +623,15 @@ export const TeacherSessionsView: React.FC<SessionsManagerProps> = ({
                       <Presentation className="w-3.5 h-3.5" />
                       Present
                     </Link>
-                    {row.session.isDemo ? (
-                      <button
-                        type="button"
-                        onClick={() => void onDeleteOrResetSession(row.session.id, true)}
-                        title="Reset live demo responses & participants"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 rounded-lg"
-                      >
-                        <RotateCcw className="w-3.5 h-3.5" />
-                        Reset
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => void onDeleteOrResetSession(row.session.id, false)}
-                        title="Delete classroom session"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Delete
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => void onDeleteOrResetSession(row.session.id, false)}
+                      title="Delete classroom session"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Delete
+                    </button>
                   </div>
                 </div>
               </div>

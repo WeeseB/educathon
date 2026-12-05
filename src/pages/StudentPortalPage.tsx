@@ -34,14 +34,6 @@ import { useApp } from '../context/AppContext';
 import { roundDisplay } from '../lib/outcomeEngine';
 import type { StudentCloSummary } from '../types/academic';
 
-interface DemoProfileHint {
-  studentId: string;
-  firstName: string;
-  lastName: string;
-  archetype: string;
-  description: string;
-}
-
 interface EnrolledCourseCard {
   courseId: string;
   courseCode: string;
@@ -152,17 +144,23 @@ export const StudentPortalPage: React.FC = () => {
     isStudentAuthenticated,
     studentIdentity,
     signInStudent,
+    changeStudentPassword,
     signOutStudent,
     getStudentAuthHeaders,
   } = useApp();
 
-  const [studentIdInput, setStudentIdInput] = useState('002026001');
-  const [passwordInput, setPasswordInput] = useState('demo-student-2026');
+  const [studentIdInput, setStudentIdInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [demoProfiles, setDemoProfiles] = useState<DemoProfileHint[]>([]);
-  const [demoPasswordHint, setDemoPasswordHint] = useState('demo-student-2026');
   const [providerLabel, setProviderLabel] = useState('');
+
+  // First-login temporary password change state
+  const [currPwInput, setCurrPwInput] = useState('');
+  const [newPwInput, setNewPwInput] = useState('');
+  const [confirmPwInput, setConfirmPwInput] = useState('');
+  const [pwChangeError, setPwChangeError] = useState<string | null>(null);
+  const [pwChanging, setPwChanging] = useState(false);
 
   const [courses, setCourses] = useState<EnrolledCourseCard[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
@@ -176,15 +174,13 @@ export const StudentPortalPage: React.FC = () => {
     fetch('/api/auth/providers')
       .then((r) => r.json())
       .then((d) => {
-        setDemoProfiles(d.demoProfiles || []);
-        if (d.demoStudentDefaultPasswordHint) setDemoPasswordHint(d.demoStudentDefaultPasswordHint);
         if (d.studentIdentityProvider?.label) setProviderLabel(d.studentIdentityProvider.label);
       })
       .catch(() => {});
   }, []);
 
   const loadStudentCourses = useCallback(async () => {
-    if (!isStudentAuthenticated) return;
+    if (!isStudentAuthenticated || studentIdentity?.mustChangePassword) return;
     setLoading(true);
     try {
       const res = await fetch('/api/student/courses', {
@@ -201,14 +197,14 @@ export const StudentPortalPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [isStudentAuthenticated, getStudentAuthHeaders, selectedCourseId]);
+  }, [isStudentAuthenticated, studentIdentity?.mustChangePassword, getStudentAuthHeaders, selectedCourseId]);
 
   useEffect(() => {
     void loadStudentCourses();
   }, [loadStudentCourses]);
 
   useEffect(() => {
-    if (!isStudentAuthenticated || !selectedCourseId) {
+    if (!isStudentAuthenticated || studentIdentity?.mustChangePassword || !selectedCourseId) {
       setWorkspace(null);
       return;
     }
@@ -220,7 +216,7 @@ export const StudentPortalPage: React.FC = () => {
       .then((data: StudentWorkspaceData) => setWorkspace(data))
       .catch(() => setWorkspace(null))
       .finally(() => setLoading(false));
-  }, [isStudentAuthenticated, selectedCourseId, getStudentAuthHeaders]);
+  }, [isStudentAuthenticated, studentIdentity?.mustChangePassword, selectedCourseId, getStudentAuthHeaders]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,19 +234,7 @@ export const StudentPortalPage: React.FC = () => {
     }
   };
 
-  const quickLoginDemo = async (sid: string) => {
-    setStudentIdInput(sid);
-    setPasswordInput(demoPasswordHint);
-    setLoginError(null);
-    setSubmitting(true);
-    try {
-      await signInStudent({ studentId: sid, password: demoPasswordHint });
-    } catch (err) {
-      setLoginError(err instanceof Error ? err.message : 'Sign-in failed.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
+
 
   if (!isStudentAuthenticated) {
     return (
@@ -275,12 +259,12 @@ export const StudentPortalPage: React.FC = () => {
                 <ShieldCheck className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold text-slate-800 dark:text-slate-100">
-                    {providerLabel || 'Demonstration University Identity Provider'}
+                    {providerLabel || 'Institutional Student Identity Provider'}
                   </p>
                   <p className="mt-0.5">
-                    ConceptLens never collects or forwards real Moodle passwords. Institutional SSO
-                    (OIDC / SAML / authorized Moodle OAuth) connects through this identity layer
-                    once authorized by a university.
+                    Sign in using the Student ID and password issued by your institution or course
+                    instructor. Institutional SSO (OIDC / SAML / authorized Moodle OAuth) connects
+                    directly through this identity layer.
                   </p>
                 </div>
               </div>
@@ -350,45 +334,151 @@ export const StudentPortalPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Synthetic Demo Student Personas */}
+            {/* Student Portal Highlights */}
             <div className="lg:col-span-6 space-y-4">
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6">
-                <p className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
-                  Synthetic MGT 440 Demonstration Accounts
-                </p>
-                <h2 className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Explore four distinct student learning journeys
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  All student identities and marks below are synthetic demonstration data for MGT
-                  440 Entrepreneurship (password: <code className="font-mono">{demoPasswordHint}</code>).
-                </p>
-
-                <div className="mt-4 space-y-2.5">
-                  {demoProfiles.map((p) => (
-                    <button
-                      key={p.studentId}
-                      type="button"
-                      onClick={() => void quickLoginDemo(p.studentId)}
-                      disabled={submitting}
-                      className="w-full text-left p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-teal-500 hover:bg-teal-50/40 dark:hover:bg-teal-950/20 transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-sm text-slate-900 dark:text-white">
-                          {p.firstName} {p.lastName}
-                        </span>
-                        <span className="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                          ID: {p.studentId}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                        {p.description}
-                      </p>
-                    </button>
-                  ))}
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-5">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-teal-700 dark:text-teal-400">
+                    Private Student Learning View
+                  </p>
+                  <h2 className="mt-1 font-display text-lg font-bold text-slate-900 dark:text-white">
+                    See how every assessment connects to your learning outcomes
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Your portal shows only your own released marks and outcome mastery—never peer
+                    scores or unpublished draft grades.
+                  </p>
                 </div>
+
+                <ul className="space-y-3 text-xs text-slate-700 dark:text-slate-300">
+                  <li className="flex items-start gap-2.5">
+                    <CheckCircle2 className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Exercise-Level Results:</strong> Inspect each released exam and
+                      project breakdown alongside professor feedback.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Outcome Progression:</strong> Compare latest and cumulative
+                      achievement across every Course Learning Outcome.
+                    </span>
+                  </li>
+                  <li className="flex items-start gap-2.5">
+                    <TrendingUp className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
+                    <span>
+                      <strong>Targeted Study Focus:</strong> Identify specific chapters to revisit
+                      whenever an outcome is below the course threshold.
+                    </span>
+                  </li>
+                </ul>
               </div>
             </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (studentIdentity?.mustChangePassword) {
+    const handlePwChange = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setPwChangeError(null);
+      if (newPwInput !== confirmPwInput) {
+        setPwChangeError('New password and confirmation do not match.');
+        return;
+      }
+      setPwChanging(true);
+      try {
+        await changeStudentPassword({
+          currentPassword: currPwInput,
+          newPassword: newPwInput,
+        });
+        setCurrPwInput('');
+        setNewPwInput('');
+        setConfirmPwInput('');
+      } catch (err) {
+        setPwChangeError(err instanceof Error ? err.message : 'Could not update password.');
+      } finally {
+        setPwChanging(false);
+      }
+    };
+
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+        <TopNav />
+        <main className="max-w-md mx-auto px-4 py-12">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 sm:p-8 shadow-xs">
+            <h1 className="font-display text-xl font-bold text-[#1E1B4B] dark:text-white">
+              Set Your Personal Student Password
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
+              Welcome, <strong>{studentIdentity.firstName} {studentIdentity.lastName}</strong> (ID{' '}
+              <span className="font-mono">{studentIdentity.studentId}</span>). Replace your
+              temporary password before viewing your courses.
+            </p>
+
+            {pwChangeError && (
+              <div className="mt-4 rounded-lg bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300">
+                {pwChangeError}
+              </div>
+            )}
+
+            <form onSubmit={handlePwChange} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1.5">
+                  Temporary Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  value={currPwInput}
+                  onChange={(e) => setCurrPwInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1.5">
+                  New Password (8+ chars, letters & numbers)
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={newPwInput}
+                  onChange={(e) => setNewPwInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1.5">
+                  Confirm New Password
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={confirmPwInput}
+                  onChange={(e) => setConfirmPwInput(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={pwChanging}
+                className="w-full py-2.5 px-4 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white font-semibold text-sm transition-colors disabled:opacity-50"
+              >
+                {pwChanging ? 'Saving Password…' : 'Save Password & View Courses'}
+              </button>
+            </form>
+            <button
+              type="button"
+              onClick={signOutStudent}
+              className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-600"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
           </div>
         </main>
       </div>
@@ -418,11 +508,6 @@ export const StudentPortalPage: React.FC = () => {
               <span className="font-mono text-xs px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                 Student ID: {studentIdentity?.studentId}
               </span>
-              {studentIdentity?.isSyntheticDemo && (
-                <span className="text-xs px-2 py-0.5 rounded bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  Synthetic Demo Profile
-                </span>
-              )}
             </div>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               Private student view • Showing only your own released assessment results and learning
@@ -1030,7 +1115,7 @@ export const StudentPortalPage: React.FC = () => {
                     type="text"
                     value={joinCodeInput}
                     onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-                    placeholder="e.g., DEMO26"
+                    placeholder="e.g., A7K4M2"
                     className="flex-1 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-sm uppercase"
                   />
                   <Link

@@ -1,8 +1,9 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { auth, googleProvider } from '../lib/firebase';
 import { syncTeacherProfile } from '../lib/firestoreSync';
-import type { ClassroomSession } from '../types/domain';
+import { canAccessAdminConsole } from '../lib/rbacPolicy';
+import type { InstitutionRecord, StaffAccountPublic } from '../types/rbac';
 
 export type AppLocale = 'en' | 'fr' | 'ar';
 
@@ -13,31 +14,55 @@ export interface StudentSessionIdentity {
   firstName: string;
   lastName: string;
   email?: string;
-  isSyntheticDemo: boolean;
+  mustChangePassword?: boolean;
   provider: string;
 }
 
 interface AppContextValue {
-  // Professor / Teacher auth
+  // Institutional Staff & Admin RBAC Auth (held strictly in React memory for custom sessions)
   user: User | null;
+  staffIdentity: StaffAccountPublic | null;
   authReady: boolean;
   authError: string | null;
-  demoToken: string | null;
-  demoTeacherId: string | null;
+  clearAuthError: () => void;
+  isStaffAuthenticated: boolean;
   isTeacherAuthenticated: boolean;
-  isDemoTeacher: boolean;
+  isAdminAuthenticated: boolean;
+  isPlatformAdmin: boolean;
   teacherDisplayName: string;
-  signInWithGoogle: () => Promise<void>;
-  signInDemoProfessor: (opts?: { oneClickDemo?: boolean; email?: string; password?: string }) => Promise<void>;
+  signInStaff: (params: { email: string; password: string }) => Promise<StaffAccountPublic>;
+  signInWithPasscode: (params: { passcode: string; email?: string; fullName?: string }) => Promise<StaffAccountPublic>;
+  claimBootstrapAdmin: (params: {
+    fullName: string;
+    email: string;
+    password: string;
+    institutionName: string;
+    institutionShortCode?: string;
+    institutionDomain?: string;
+    country?: string;
+  }) => Promise<{ identity: StaffAccountPublic; institution: InstitutionRecord }>;
+  changeStaffPassword: (params: {
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<StaffAccountPublic>;
+  signInWithGoogle: () => Promise<StaffAccountPublic>;
   signOutAll: () => Promise<void>;
-  launchInteractiveDemo: (presetId?: string) => Promise<ClassroomSession | null>;
   getTeacherAuthHeaders: () => Promise<Record<string, string>>;
+  getStaffAuthHeaders: () => Promise<Record<string, string>>;
 
-  // Student account auth (university-style Student ID + password)
+  // Student account auth (university-style Student ID + password — token held in React memory)
   studentIdentity: StudentSessionIdentity | null;
   studentToken: string | null;
   isStudentAuthenticated: boolean;
-  signInStudent: (params: { studentId: string; password: string; institutionId?: string }) => Promise<StudentSessionIdentity>;
+  signInStudent: (params: {
+    studentId: string;
+    password: string;
+    institutionId?: string;
+  }) => Promise<StudentSessionIdentity>;
+  changeStudentPassword: (params: {
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<StudentSessionIdentity>;
   signOutStudent: () => void;
   getStudentAuthHeaders: () => Record<string, string>;
 
@@ -50,56 +75,22 @@ interface AppContextValue {
 
 const AppContext = createContext<AppContextValue | null>(null);
 
-const DEMO_TOKEN_KEY = 'conceptlens_demo_token';
-const DEMO_UID_KEY = 'conceptlens_demo_uid';
-const DEMO_NAME_KEY = 'conceptlens_demo_name';
-const STUDENT_TOKEN_KEY = 'conceptlens_student_account_token';
-const STUDENT_ID_JSON_KEY = 'conceptlens_student_account_identity';
 const THEME_KEY = 'conceptlens_theme';
 const LOCALE_KEY = 'conceptlens_locale';
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
+  const [staffToken, setStaffToken] = useState<string | null>(null);
+  const [staffIdentity, setStaffIdentity] = useState<StaffAccountPublic | null>(null);
+  const staffTokenRef = useRef<string | null>(null);
+  staffTokenRef.current = staffToken;
+
   const [authReady, setAuthReady] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [demoToken, setDemoToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(DEMO_TOKEN_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [demoTeacherId, setDemoTeacherId] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(DEMO_UID_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [demoTeacherName, setDemoTeacherName] = useState<string>(() => {
-    try {
-      return sessionStorage.getItem(DEMO_NAME_KEY) || 'Dr. Samira Khoury (Demo Professor)';
-    } catch {
-      return 'Dr. Samira Khoury (Demo Professor)';
-    }
-  });
-
-  const [studentToken, setStudentToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(STUDENT_TOKEN_KEY);
-    } catch {
-      return null;
-    }
-  });
-  const [studentIdentity, setStudentIdentity] = useState<StudentSessionIdentity | null>(() => {
-    try {
-      const raw = sessionStorage.getItem(STUDENT_ID_JSON_KEY);
-      return raw ? (JSON.parse(raw) as StudentSessionIdentity) : null;
-    } catch {
-      return null;
-    }
-  });
+  // Student session token & identity held in React memory only (never localStorage/sessionStorage)
+  const [studentToken, setStudentToken] = useState<string | null>(null);
+  const [studentIdentity, setStudentIdentity] = useState<StudentSessionIdentity | null>(null);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -118,6 +109,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return 'en';
     }
   });
+
+  // Clean up any legacy browser-storage tokens on mount
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem('conceptlens_demo_token');
+      sessionStorage.removeItem('conceptlens_demo_uid');
+      sessionStorage.removeItem('conceptlens_demo_name');
+      sessionStorage.removeItem('conceptlens_student_account_token');
+      sessionStorage.removeItem('conceptlens_student_account_identity');
+      localStorage.removeItem('conceptlens_student_account_token');
+      localStorage.removeItem('conceptlens_staff_token');
+    } catch {
+      // ignore
+    }
+  }, []);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -145,56 +151,193 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [locale]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
+    let cancelled = false;
+    const unsub = onAuthStateChanged(auth, async (nextUser) => {
       setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser && nextUser.emailVerified) {
-        void syncTeacherProfile().catch((err) => {
-          console.warn('Teacher profile sync skipped:', err);
-        });
+      if (nextUser) {
+        try {
+          const idToken = await nextUser.getIdToken();
+          const res = await fetch('/api/auth/staff/me', {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!cancelled) {
+            if (res.ok && data.identity) {
+              setStaffIdentity(data.identity as StaffAccountPublic);
+              if (nextUser.emailVerified) {
+                void syncTeacherProfile().catch(() => {});
+              }
+            } else {
+              // Unprovisioned Google account — do not grant educator access
+              if (!staffTokenRef.current) {
+                setStaffIdentity(null);
+              }
+              setAuthError(
+                data.error ||
+                  'No active faculty or IT administrator account exists for this Google address.'
+              );
+              await signOut(auth).catch(() => {});
+            }
+          }
+        } catch {
+          if (!cancelled && !staffTokenRef.current) {
+            setStaffIdentity(null);
+          }
+        }
+      } else if (!staffTokenRef.current && !cancelled) {
+        setStaffIdentity(null);
+      }
+      if (!cancelled) {
+        setAuthReady(true);
       }
     });
-    return () => unsub();
+    return () => {
+      cancelled = true;
+      unsub();
+    };
   }, []);
 
-  // Re-verify persisted student token silently on mount
-  useEffect(() => {
-    if (!studentToken) return;
-    fetch('/api/auth/student/me', {
-      headers: { Authorization: `Bearer ${studentToken}` },
-    })
-      .then((res) => (res.ok ? res.json() : Promise.reject(new Error('expired'))))
-      .then((data: { identity: StudentSessionIdentity }) => {
-        setStudentIdentity(data.identity);
-      })
-      .catch(() => {
-        setStudentToken(null);
-        setStudentIdentity(null);
-        try {
-          sessionStorage.removeItem(STUDENT_TOKEN_KEY);
-          sessionStorage.removeItem(STUDENT_ID_JSON_KEY);
-        } catch {
-          // ignore
-        }
-      });
-  }, [studentToken]);
+  const clearAuthError = useCallback(() => setAuthError(null), []);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInStaff = useCallback(
+    async (params: { email: string; password: string }): Promise<StaffAccountPublic> => {
+      setAuthError(null);
+      const res = await fetch('/api/auth/staff/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || 'Invalid institutional email or password.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+      if (auth.currentUser) {
+        await signOut(auth).catch(() => {});
+      }
+      setStaffToken(data.token as string);
+      setStaffIdentity(data.identity as StaffAccountPublic);
+      return data.identity as StaffAccountPublic;
+    },
+    []
+  );
+
+  const signInWithPasscode = useCallback(
+    async (params: {
+      passcode: string;
+      email?: string;
+      fullName?: string;
+    }): Promise<StaffAccountPublic> => {
+      setAuthError(null);
+      const res = await fetch('/api/auth/staff/passcode-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || 'Invalid passcode.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+      setStaffToken(data.token as string);
+      setStaffIdentity(data.identity as StaffAccountPublic);
+      return data.identity as StaffAccountPublic;
+    },
+    []
+  );
+
+  const claimBootstrapAdmin = useCallback(
+    async (params: {
+      fullName: string;
+      email: string;
+      password: string;
+      institutionName: string;
+      institutionShortCode?: string;
+      institutionDomain?: string;
+      country?: string;
+    }): Promise<{ identity: StaffAccountPublic; institution: InstitutionRecord }> => {
+      setAuthError(null);
+      const res = await fetch('/api/admin/bootstrap', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || 'Unable to complete initial setup.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+      setStaffToken(data.token as string);
+      setStaffIdentity(data.identity as StaffAccountPublic);
+      return {
+        identity: data.identity as StaffAccountPublic,
+        institution: data.institution as InstitutionRecord,
+      };
+    },
+    []
+  );
+
+  const getStaffAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
+    if (staffToken) {
+      return { Authorization: `Bearer ${staffToken}` };
+    }
+    if (auth.currentUser) {
+      const idToken = await auth.currentUser.getIdToken();
+      return { Authorization: `Bearer ${idToken}` };
+    }
+    return {};
+  }, [staffToken]);
+
+  const changeStaffPassword = useCallback(
+    async (params: {
+      currentPassword: string;
+      newPassword: string;
+    }): Promise<StaffAccountPublic> => {
+      setAuthError(null);
+      const headers = await getStaffAuthHeaders();
+      const res = await fetch('/api/auth/staff/change-password', {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const msg = data.error || 'Could not update password.';
+        throw new Error(msg);
+      }
+      setStaffToken(data.token as string);
+      setStaffIdentity(data.identity as StaffAccountPublic);
+      return data.identity as StaffAccountPublic;
+    },
+    [getStaffAuthHeaders]
+  );
+
+  const signInWithGoogle = useCallback(async (): Promise<StaffAccountPublic> => {
     setAuthError(null);
     try {
       const result = await signInWithPopup(auth, googleProvider);
+      const idToken = await result.user.getIdToken();
+      const res = await fetch('/api/auth/staff/me', {
+        headers: { Authorization: `Bearer ${idToken}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.identity) {
+        await signOut(auth).catch(() => {});
+        const msg =
+          data.error ||
+          'No active professor or IT administrator account exists for this Google email.';
+        setAuthError(msg);
+        throw new Error(msg);
+      }
+      setStaffToken(null);
+      setStaffIdentity(data.identity as StaffAccountPublic);
       if (result.user.emailVerified) {
-        await syncTeacherProfile();
+        await syncTeacherProfile().catch(() => {});
       }
-      setDemoToken(null);
-      setDemoTeacherId(null);
-      try {
-        sessionStorage.removeItem(DEMO_TOKEN_KEY);
-        sessionStorage.removeItem(DEMO_UID_KEY);
-        sessionStorage.removeItem(DEMO_NAME_KEY);
-      } catch {
-        // ignore
-      }
+      return data.identity as StaffAccountPublic;
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Unable to complete Google Sign-In.';
@@ -203,93 +346,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const signInDemoProfessor = useCallback(
-    async (opts?: { oneClickDemo?: boolean; email?: string; password?: string }) => {
-      setAuthError(null);
-      const res = await fetch('/api/auth/professor/demo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(opts?.email ? { email: opts.email, password: opts.password } : { oneClickDemo: true }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = data.error || 'Unable to sign in as demonstration professor.';
-        setAuthError(msg);
-        throw new Error(msg);
-      }
-      setDemoToken(data.token);
-      setDemoTeacherId(data.uid);
-      setDemoTeacherName(data.displayName || 'Dr. Samira Khoury (Demo Professor)');
-      try {
-        sessionStorage.setItem(DEMO_TOKEN_KEY, data.token);
-        sessionStorage.setItem(DEMO_UID_KEY, data.uid);
-        sessionStorage.setItem(DEMO_NAME_KEY, data.displayName || 'Dr. Samira Khoury (Demo Professor)');
-      } catch {
-        // ignore
-      }
-    },
-    []
-  );
-
   const signOutAll = useCallback(async () => {
-    setDemoToken(null);
-    setDemoTeacherId(null);
-    try {
-      sessionStorage.removeItem(DEMO_TOKEN_KEY);
-      sessionStorage.removeItem(DEMO_UID_KEY);
-      sessionStorage.removeItem(DEMO_NAME_KEY);
-    } catch {
-      // ignore
-    }
+    setStaffToken(null);
+    setStaffIdentity(null);
+    setAuthError(null);
     if (auth.currentUser) {
-      await signOut(auth);
+      await signOut(auth).catch(() => {});
     }
   }, []);
-
-  const getTeacherAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    if (auth.currentUser) {
-      const idToken = await auth.currentUser.getIdToken();
-      return { Authorization: `Bearer ${idToken}` };
-    }
-    if (demoToken) {
-      return { Authorization: `Bearer ${demoToken}` };
-    }
-    return {};
-  }, [demoToken]);
-
-  const launchInteractiveDemo = useCallback(
-    async (presetId?: string): Promise<ClassroomSession | null> => {
-      setAuthError(null);
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (demoToken) {
-        headers.Authorization = `Bearer ${demoToken}`;
-      }
-      const res = await fetch('/api/demo/bootstrap', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ presetId }),
-      });
-      if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Could not launch demonstration classroom.');
-      }
-      const data = (await res.json()) as {
-        demoToken: string;
-        demoTeacherId: string;
-        session: ClassroomSession;
-      };
-      setDemoToken(data.demoToken);
-      setDemoTeacherId(data.demoTeacherId);
-      try {
-        sessionStorage.setItem(DEMO_TOKEN_KEY, data.demoToken);
-        sessionStorage.setItem(DEMO_UID_KEY, data.demoTeacherId);
-      } catch {
-        // ignore
-      }
-      return data.session;
-    },
-    [demoToken]
-  );
 
   const signInStudent = useCallback(
     async (params: {
@@ -306,28 +370,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         throw new Error(data.error || 'Invalid student credentials.');
       }
-      setStudentToken(data.token);
-      setStudentIdentity(data.identity);
-      try {
-        sessionStorage.setItem(STUDENT_TOKEN_KEY, data.token);
-        sessionStorage.setItem(STUDENT_ID_JSON_KEY, JSON.stringify(data.identity));
-      } catch {
-        // ignore
-      }
+      setStudentToken(data.token as string);
+      setStudentIdentity(data.identity as StudentSessionIdentity);
       return data.identity as StudentSessionIdentity;
     },
     []
   );
 
+  const changeStudentPassword = useCallback(
+    async (params: {
+      currentPassword: string;
+      newPassword: string;
+    }): Promise<StudentSessionIdentity> => {
+      if (!studentToken) {
+        throw new Error('Student session expired. Please sign in again.');
+      }
+      const res = await fetch('/api/auth/student/change-password', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${studentToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(params),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to update student password.');
+      }
+      setStudentToken(data.token as string);
+      setStudentIdentity(data.identity as StudentSessionIdentity);
+      return data.identity as StudentSessionIdentity;
+    },
+    [studentToken]
+  );
+
   const signOutStudent = useCallback(() => {
     setStudentToken(null);
     setStudentIdentity(null);
-    try {
-      sessionStorage.removeItem(STUDENT_TOKEN_KEY);
-      sessionStorage.removeItem(STUDENT_ID_JSON_KEY);
-    } catch {
-      // ignore
-    }
   }, []);
 
   const getStudentAuthHeaders = useCallback((): Record<string, string> => {
@@ -344,26 +423,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value = useMemo<AppContextValue>(() => {
-    const isReal = Boolean(user);
-    const isDemo = !isReal && Boolean(demoToken);
+    const isStaffAuthenticated = Boolean(staffIdentity && staffIdentity.status === 'active');
+    const isTeacherAuthenticated = Boolean(
+      isStaffAuthenticated && !staffIdentity?.mustChangePassword
+    );
+    const isAdminAuthenticated = Boolean(
+      staffIdentity && canAccessAdminConsole(staffIdentity)
+    );
+    const isPlatformAdmin = staffIdentity?.role === 'platform_admin';
+
     return {
       user,
+      staffIdentity,
       authReady,
       authError,
-      demoToken,
-      demoTeacherId,
-      isTeacherAuthenticated: isReal || isDemo,
-      isDemoTeacher: isDemo,
-      teacherDisplayName: user?.displayName || user?.email || (isDemo ? demoTeacherName : ''),
+      clearAuthError,
+      isStaffAuthenticated,
+      isTeacherAuthenticated,
+      isAdminAuthenticated,
+      isPlatformAdmin,
+      teacherDisplayName:
+        staffIdentity?.fullName || user?.displayName || user?.email || '',
+      signInStaff,
+      signInWithPasscode,
+      claimBootstrapAdmin,
+      changeStaffPassword,
       signInWithGoogle,
-      signInDemoProfessor,
       signOutAll,
-      launchInteractiveDemo,
-      getTeacherAuthHeaders,
+      getTeacherAuthHeaders: getStaffAuthHeaders,
+      getStaffAuthHeaders,
       studentIdentity,
       studentToken,
       isStudentAuthenticated: Boolean(studentToken && studentIdentity),
       signInStudent,
+      changeStudentPassword,
       signOutStudent,
       getStudentAuthHeaders,
       theme,
@@ -373,19 +466,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     user,
+    staffIdentity,
     authReady,
     authError,
-    demoToken,
-    demoTeacherId,
-    demoTeacherName,
+    clearAuthError,
+    signInStaff,
+    signInWithPasscode,
+    claimBootstrapAdmin,
+    changeStaffPassword,
     signInWithGoogle,
-    signInDemoProfessor,
     signOutAll,
-    launchInteractiveDemo,
-    getTeacherAuthHeaders,
+    getStaffAuthHeaders,
     studentIdentity,
     studentToken,
     signInStudent,
+    changeStudentPassword,
     signOutStudent,
     getStudentAuthHeaders,
     theme,

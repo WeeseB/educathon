@@ -22,6 +22,7 @@ import type {
 } from '../../types/academic';
 
 interface CourseCreatorModalProps {
+  defaultInstitutionName?: string;
   onClose: () => void;
   onCreated: (course: CourseRecord) => void;
   getAuthHeaders: () => Promise<Record<string, string>>;
@@ -38,6 +39,7 @@ type ReviewTab =
   | 'warnings';
 
 export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
+  defaultInstitutionName,
   onClose,
   onCreated,
   getAuthHeaders,
@@ -51,7 +53,7 @@ export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
 
   // Structured editable state (identical for Method A & Method B)
-  const [institutionName, setInstitutionName] = useState('Université La Sagesse');
+  const [institutionName, setInstitutionName] = useState(defaultInstitutionName || '');
   const [faculty, setFaculty] = useState('');
   const [department, setDepartment] = useState('');
   const [programme, setProgramme] = useState('');
@@ -382,7 +384,7 @@ export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
                     <input
                       value={courseCode}
                       onChange={(e) => setCourseCode(e.target.value)}
-                      placeholder="e.g., MGT 440 or CS 201"
+                      placeholder="e.g., CS 201 or ECON 310"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                     />
                   </div>
@@ -391,7 +393,7 @@ export const CourseCreatorModal: React.FC<CourseCreatorModalProps> = ({
                     <input
                       value={courseTitle}
                       onChange={(e) => setCourseTitle(e.target.value)}
-                      placeholder="e.g., Entrepreneurship"
+                      placeholder="e.g., Data Structures or Managerial Economics"
                       className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                     />
                   </div>

@@ -13,7 +13,6 @@ import {
   AlertCircle,
   ChevronDown,
   ChevronUp,
-  Info,
   Search,
   Sparkles,
   Target,
@@ -32,8 +31,6 @@ interface AnalyticsAndStudentsPanelProps {
   view: 'analytics' | 'students';
   session: ClassroomSession;
   report: ClassroomAnalyticsReport | null;
-  analyticsMode: 'live' | 'synthetic_demo';
-  onChangeMode: (mode: 'live' | 'synthetic_demo') => void;
   selectedStudentId: string | null;
   onSelectStudent: (participantId: string) => void;
   onJumpToStudent: (participantId: string) => void;
@@ -45,8 +42,6 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
   view,
   session,
   report,
-  analyticsMode,
-  onChangeMode,
   selectedStudentId,
   onSelectStudent,
   onJumpToStudent,
@@ -85,7 +80,6 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
         headers: { 'Content-Type': 'application/json', ...headers },
         body: JSON.stringify({
           sessionId: session.id,
-          mode: analyticsMode,
         }),
       });
       const data = await res.json();
@@ -100,64 +94,19 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
     }
   };
 
-  // Explicit dataset selector banner (never silently mix live & synthetic data)
   const datasetHeader = (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-            {view === 'analytics' ? 'Classroom Learning Analytics' : 'Private Student Insights'}
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-            {view === 'analytics'
-              ? 'Evidence-graded diagnostic overview for '
-              : 'Private individual misconception provenance for '}
-            <span className="font-medium text-slate-800 dark:text-slate-200">{session.title}</span>
-          </p>
-        </div>
-
-        <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-800 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setAiInsight(null);
-              onChangeMode('live');
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              analyticsMode === 'live'
-                ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Live Data
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setAiInsight(null);
-              onChangeMode('synthetic_demo');
-            }}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-              analyticsMode === 'synthetic_demo'
-                ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            Synthetic Demo (16)
-          </button>
-        </div>
+      <div>
+        <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
+          {view === 'analytics' ? 'Classroom Learning Analytics' : 'Private Student Insights'}
+        </h2>
+        <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+          {view === 'analytics'
+            ? 'Evidence-graded diagnostic overview for '
+            : 'Private individual misconception provenance for '}
+          <span className="font-medium text-slate-800 dark:text-slate-200">{session.title}</span>
+        </p>
       </div>
-
-      {analyticsMode === 'synthetic_demo' && (
-        <div className="mt-4 p-3 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-          <Info className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
-          <span>
-            <strong>Synthetic Demonstration Dataset Active:</strong> Showing 16 simulated classroom
-            participants across baseline questions and a post-intervention verification check.
-            Synthetic data is strictly isolated and never merged with live student responses.
-          </span>
-        </div>
-      )}
     </div>
   );
 
@@ -183,19 +132,9 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
           </h3>
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-xl mx-auto leading-relaxed">
             ConceptLens never invents classroom accuracy or misconception metrics when live student
-            answers have not been collected. Publish a question in Live Classroom, or switch to the
-            clearly labelled <strong>Synthetic Demo Dataset</strong> above to preview the diagnostic
-            heatmap, provenance cards, and intervention analytics.
+            answers have not been collected. Publish a question in Live Classroom to start collecting
+            responses and diagnostic insights.
           </p>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => onChangeMode('synthetic_demo')}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/50 rounded-lg transition-colors"
-            >
-              <span>Inspect Synthetic Demo Dataset</span>
-            </button>
-          </div>
         </div>
       </div>
     );

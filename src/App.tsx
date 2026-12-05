@@ -1,20 +1,15 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { FEATURES } from './config/features';
 import { AppProvider } from './context/AppContext';
 import { LanguageToggle } from './i18n/LanguageToggle';
 import { LandingPage } from './pages/LandingPage';
+import { AdminConsolePage } from './pages/AdminConsolePage';
 import { ProfessorPortalPage } from './pages/ProfessorPortalPage';
 import { StudentPortalPage } from './pages/StudentPortalPage';
 import { TeacherDashboardPage } from './pages/TeacherDashboardPage';
 import { StudentJoinPage } from './pages/StudentJoinPage';
 import { StudentClassroomPage } from './pages/StudentClassroomPage';
 import { PresentationPage } from './pages/PresentationPage';
-import { CareerLandingPage } from './pages/CareerLandingPage';
-import { CareerAssessmentPage } from './pages/CareerAssessmentPage';
-import { CareerResultsPage } from './pages/CareerResultsPage';
-import { CareerExplorePage } from './pages/CareerExplorePage';
-import { CareerAboutPage } from './pages/CareerAboutPage';
 
 export default function App() {
   return (
@@ -23,6 +18,9 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route path="/" element={<LandingPage />} />
+
+            {/* Restricted Institution IT & Platform Administration Console */}
+            <Route path="/admin" element={<AdminConsolePage />} />
 
             {/* Course-Centric Academic Intelligence Portals */}
             <Route path="/professor" element={<ProfessorPortalPage />} />
@@ -38,19 +36,8 @@ export default function App() {
             <Route path="/classroom/:sessionId" element={<StudentClassroomPage />} />
             <Route path="/present/:sessionId" element={<PresentationPage />} />
 
-            {/* Paused Career Orientation Module — preserved cleanly behind feature flag */}
-            {FEATURES.careerOrientation ? (
-              <>
-                <Route path="/careers" element={<CareerLandingPage />} />
-                <Route path="/careers/assessment" element={<CareerAssessmentPage />} />
-                <Route path="/careers/results" element={<CareerResultsPage />} />
-                <Route path="/careers/explore" element={<CareerExplorePage />} />
-                <Route path="/careers/explore/:code" element={<CareerExplorePage />} />
-                <Route path="/careers/about" element={<CareerAboutPage />} />
-              </>
-            ) : (
-              <Route path="/careers/*" element={<Navigate to="/" replace />} />
-            )}
+            {/* Redirect legacy /careers/* bookmarks cleanly to home */}
+            <Route path="/careers/*" element={<Navigate to="/" replace />} />
 
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

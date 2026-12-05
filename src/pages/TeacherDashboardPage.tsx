@@ -11,7 +11,6 @@ import {
   LogOut,
   Menu,
   Moon,
-  Play,
   Plus,
   Presentation,
   Radio,
@@ -30,8 +29,8 @@ import { AssessmentCreatorPanel } from '../components/teacher/AssessmentCreatorP
 import { QuestionBankPanel } from '../components/teacher/QuestionBankPanel';
 import { AnalyticsAndStudentsPanel } from '../components/teacher/AnalyticsAndStudentsPanel';
 import { InterventionsPanel } from '../components/teacher/InterventionsPanel';
+import { StaffPasswordChangeCard, StaffSignInCard } from '../components/auth/StaffAuthCards';
 import { useApp, type AppLocale } from '../context/AppContext';
-import { DEMO_PRESETS } from '../data/curatedQuestions';
 import {
   deleteSessionFromFirestore,
   loadTeacherQuestionBankFirestore,
@@ -84,14 +83,12 @@ const EDUCATIONAL_LEVELS: EducationalLevel[] = [
 export const TeacherDashboardPage: React.FC = () => {
   const {
     user,
+    staffIdentity,
     authReady,
-    authError,
+    isStaffAuthenticated,
     isTeacherAuthenticated,
-    isDemoTeacher,
     teacherDisplayName,
-    signInWithGoogle,
     signOutAll,
-    launchInteractiveDemo,
     getTeacherAuthHeaders,
     theme,
     toggleTheme,
@@ -115,7 +112,6 @@ export const TeacherDashboardPage: React.FC = () => {
   const [participants, setParticipants] = useState<ClassroomParticipant[]>([]);
   const [publicState, setPublicState] = useState<PublicSessionState | null>(null);
   const [questionBank, setQuestionBank] = useState<DiagnosticQuestion[]>([]);
-  const [analyticsMode, setAnalyticsMode] = useState<'live' | 'synthetic_demo'>('live');
   const [analyticsReport, setAnalyticsReport] = useState<ClassroomAnalyticsReport | null>(null);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [preselectedMisconception, setPreselectedMisconception] =
@@ -125,7 +121,6 @@ export const TeacherDashboardPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
-  const [launchingPreset, setLaunchingPreset] = useState<string | null>(null);
 
   // Create Session Form
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -238,11 +233,11 @@ export const TeacherDashboardPage: React.FC = () => {
 
   // Load analytics when viewing analytics / students / interventions / overview
   const loadAnalytics = useCallback(
-    async (sessionId: string, mode: 'live' | 'synthetic_demo') => {
+    async (sessionId: string) => {
       if (!isTeacherAuthenticated) return;
       try {
         const headers = await getTeacherAuthHeaders();
-        const res = await fetch(`/api/sessions/${sessionId}/analytics?mode=${mode}`, { headers });
+        const res = await fetch(`/api/sessions/${sessionId}/analytics`, { headers });
         if (!res.ok) return;
         const data = await res.json();
         setAnalyticsReport(data.report ?? null);
@@ -255,9 +250,9 @@ export const TeacherDashboardPage: React.FC = () => {
 
   useEffect(() => {
     if (activeSession?.id) {
-      void loadAnalytics(activeSession.id, analyticsMode);
+      void loadAnalytics(activeSession.id);
     }
-  }, [activeSession?.id, analyticsMode, loadAnalytics]);
+  }, [activeSession?.id, loadAnalytics]);
 
   // Subscribe to real-time SSE updates for active session
   useEffect(() => {
@@ -268,33 +263,15 @@ export const TeacherDashboardPage: React.FC = () => {
         const pub = JSON.parse(evt.data) as PublicSessionState;
         setPublicState(pub);
         void loadActiveSessionDetail(activeSession.id);
-        if (analyticsMode === 'live') {
-          void loadAnalytics(activeSession.id, 'live');
-        }
+        void loadAnalytics(activeSession.id);
       } catch {
         // ignore heartbeat/parse errors
       }
     };
     return () => es.close();
-  }, [activeSession?.id, analyticsMode, isTeacherAuthenticated, loadActiveSessionDetail, loadAnalytics]);
+  }, [activeSession?.id, isTeacherAuthenticated, loadActiveSessionDetail, loadAnalytics]);
 
   // Handlers
-  const handleLaunchPreset = async (presetId: string) => {
-    setLaunchingPreset(presetId);
-    setBannerError(null);
-    try {
-      const created = await launchInteractiveDemo(presetId);
-      if (created) {
-        setActiveSessionId(created.id);
-        await loadWorkspace();
-        selectTab('live');
-      }
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : 'Unable to launch demo classroom.');
-    } finally {
-      setLaunchingPreset(null);
-    }
-  };
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -461,7 +438,7 @@ export const TeacherDashboardPage: React.FC = () => {
       await loadWorkspace();
       if (resetOnly && activeSession?.id === session.id) {
         await loadActiveSessionDetail(session.id);
-        await loadAnalytics(session.id, analyticsMode);
+        await loadAnalytics(session.id);
       }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to update session.');
@@ -471,7 +448,7 @@ export const TeacherDashboardPage: React.FC = () => {
   };
 
   // =========================================================================
-  // AUTH GATE (When neither Google Teacher nor Interactive Demo is active)
+  // AUTH GATE
   // =========================================================================
   if (!authReady) {
     return (
@@ -484,95 +461,33 @@ export const TeacherDashboardPage: React.FC = () => {
     );
   }
 
-  if (!isTeacherAuthenticated) {
+  if (!isStaffAuthenticated) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
         <TopNav />
-        <main className="flex-1 max-w-5xl mx-auto w-full px-4 sm:px-6 py-12 space-y-10">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 md:p-10">
-            <div className="max-w-2xl space-y-4">
-              <p className="text-xs font-semibold uppercase tracking-wider text-indigo-700 dark:text-indigo-400">
-                Module A · Learning Intelligence
-              </p>
-              <h1 className="text-3xl font-display font-bold tracking-tight text-slate-950 dark:text-white">
-                Educator Workspace
-              </h1>
-              <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-                Sign in with your Google teacher account to persist your classroom sessions and
-                reusable diagnostic question bank in Firebase Firestore, or immediately launch an
-                interactive live demo session below.
-              </p>
-
-              <div className="pt-2 flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => void signInWithGoogle()}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors"
-                >
-                  <LogIn className="w-4 h-4" />
-                  <span>Sign in with Google</span>
-                </button>
-                <Link
-                  to="/join"
-                  className="inline-flex items-center gap-2 px-4 py-3 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg transition-colors"
-                >
-                  <span>Joining as a Student instead?</span>
-                </Link>
-              </div>
-
-              {(authError || bannerError) && (
-                <p role="alert" className="text-sm text-rose-700 dark:text-rose-400">
-                  {authError || bannerError}
-                </p>
-              )}
-            </div>
+        <main className="flex-1 max-w-xl mx-auto w-full px-4 sm:px-6 py-12 space-y-6">
+          <StaffSignInCard
+            badgeText="Live Diagnostic Quiz Studio"
+            heading="Educator Workspace"
+            description="Sign in with your institutional faculty credentials to create live diagnostic classrooms, broadcast questions with join codes and QR projection, and manage your reusable question bank."
+          />
+          <div className="text-center text-xs text-slate-500 dark:text-slate-400">
+            Joining a classroom session as a student?{' '}
+            <Link to="/join" className="font-semibold text-teal-700 dark:text-teal-400 hover:underline">
+              Enter Session Code →
+            </Link>
           </div>
+        </main>
+      </div>
+    );
+  }
 
-          {/* Interactive Demo Presets */}
-          <div className="space-y-4">
-            <div>
-              <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-                Launch an Interactive Live Demo (No Sign-In Required)
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                Starts a real multi-device classroom with a live QR code, real-time question
-                broadcasting, Gemini distractors, and an isolated 16-student synthetic dataset for
-                analytics exploration.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {DEMO_PRESETS.map((preset) => (
-                <div
-                  key={preset.id}
-                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col justify-between gap-5"
-                >
-                  <div className="space-y-2">
-                    <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                      {preset.label}
-                    </p>
-                    <h3 className="text-lg font-display font-bold text-slate-900 dark:text-slate-50">
-                      {preset.title}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                      {preset.description}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={launchingPreset !== null}
-                    onClick={() => void handleLaunchPreset(preset.id)}
-                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors disabled:opacity-50"
-                  >
-                    <Play className="w-4 h-4" />
-                    <span>
-                      {launchingPreset === preset.id ? 'Launching...' : 'Launch Demo Classroom'}
-                    </span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+  if (staffIdentity?.mustChangePassword) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
+        <TopNav />
+        <main className="flex-1 max-w-xl mx-auto w-full px-4 sm:px-6 py-12">
+          <StaffPasswordChangeCard />
         </main>
       </div>
     );
@@ -613,7 +528,7 @@ export const TeacherDashboardPage: React.FC = () => {
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
             <div>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                {isDemoTeacher ? 'Interactive Demo Mode' : 'Signed-in Educator'}
+                Signed-in Educator
               </p>
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                 {teacherDisplayName}
@@ -665,21 +580,6 @@ export const TeacherDashboardPage: React.FC = () => {
             })}
           </nav>
 
-          {isDemoTeacher && (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
-              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                Want to persist your own sessions and question bank across visits?
-              </p>
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 rounded-lg hover:bg-indigo-100 dark:hover:bg-indigo-900/50"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                <span>Sign in with Google</span>
-              </button>
-            </div>
-          )}
         </aside>
 
         {/* Main Content Pane */}
@@ -824,50 +724,11 @@ export const TeacherDashboardPage: React.FC = () => {
                     {loading ? 'Loading sessions...' : 'No classroom sessions created yet'}
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400 max-w-lg mx-auto">
-                    Create a new diagnostic classroom session or launch one of the curated subject
-                    demonstrations below.
+                    Create your first diagnostic classroom session to generate a join code, project
+                    live questions, and analyze student reasoning pathways.
                   </p>
                 </div>
               )}
-
-              {/* Quick Demo Presets */}
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
-                <div>
-                  <h2 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                    Curated Subject Demo Presets
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Launch a ready-to-present live session with pre-validated diagnostic distractors
-                    in one click.
-                  </p>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {DEMO_PRESETS.map((preset) => (
-                    <div
-                      key={preset.id}
-                      className="p-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 flex flex-col justify-between gap-3"
-                    >
-                      <div>
-                        <p className="text-xs font-semibold text-indigo-700 dark:text-indigo-400">
-                          {preset.label}
-                        </p>
-                        <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
-                          {preset.title}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={launchingPreset !== null}
-                        onClick={() => void handleLaunchPreset(preset.id)}
-                        className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium text-teal-800 dark:text-teal-300 border border-teal-300 dark:border-teal-800 hover:bg-teal-50 dark:hover:bg-teal-950/50 rounded-lg"
-                      >
-                        <Play className="w-3.5 h-3.5" />
-                        <span>{launchingPreset === preset.id ? 'Starting...' : 'Launch Preset'}</span>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           )}
 
@@ -880,7 +741,7 @@ export const TeacherDashboardPage: React.FC = () => {
                     Classroom Sessions
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Create classrooms with short join codes, reopen sessions, or reset live demo
+                    Create classrooms with short join codes, reopen sessions, or reset live
                     responses cleanly.
                   </p>
                 </div>
@@ -1050,14 +911,6 @@ export const TeacherDashboardPage: React.FC = () => {
                         <span>{s.subject}</span>
                         <span>·</span>
                         <span>{s.topic}</span>
-                        {s.isDemo && (
-                          <>
-                            <span>·</span>
-                            <span className="text-amber-700 dark:text-amber-400 font-semibold">
-                              Demo
-                            </span>
-                          </>
-                        )}
                       </div>
                       <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {s.title}
@@ -1132,7 +985,7 @@ export const TeacherDashboardPage: React.FC = () => {
             ) : (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center space-y-3">
                 <p className="text-sm text-slate-600 dark:text-slate-400">
-                  Create a classroom session or launch a demo preset first.
+                  Create a classroom session first.
                 </p>
                 <button
                   type="button"
@@ -1193,8 +1046,6 @@ export const TeacherDashboardPage: React.FC = () => {
                 view={activeTab}
                 session={activeSession}
                 report={analyticsReport}
-                analyticsMode={analyticsMode}
-                onChangeMode={setAnalyticsMode}
                 selectedStudentId={selectedStudentId}
                 onSelectStudent={setSelectedStudentId}
                 onJumpToStudent={(participantId) => {
@@ -1219,8 +1070,6 @@ export const TeacherDashboardPage: React.FC = () => {
               <InterventionsPanel
                 session={activeSession}
                 report={analyticsReport}
-                analyticsMode={analyticsMode}
-                onChangeMode={setAnalyticsMode}
                 preselectedMisconception={preselectedMisconception}
                 getAuthHeaders={getTeacherAuthHeaders}
                 onInterventionRegistered={async (publishQuestionId) => {
@@ -1229,7 +1078,7 @@ export const TeacherDashboardPage: React.FC = () => {
                     await handleTransition('QUESTION_ACTIVE', publishQuestionId);
                     selectTab('live');
                   } else {
-                    await loadAnalytics(activeSession.id, analyticsMode);
+                    await loadAnalytics(activeSession.id);
                   }
                 }}
               />
@@ -1323,7 +1172,7 @@ export const TeacherDashboardPage: React.FC = () => {
                     className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
                   >
                     <LogOut className="w-4 h-4" />
-                    <span>{isDemoTeacher ? 'Exit Demo Mode' : 'Sign Out'}</span>
+                    <span>Sign Out</span>
                   </button>
                 </div>
               </div>

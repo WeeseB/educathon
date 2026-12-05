@@ -1,30 +1,12 @@
 import 'dotenv/config';
-import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
-import firebaseConfig from './firebase-applet-config.json';
-import onetOccupationsData from './src/data/onetOccupations.json';
-import {
-  OFFICIAL_INSTRUCTIONS,
-  OFFICIAL_MINI_IP_ITEMS,
-  OFFICIAL_RESPONSE_ANCHORS,
-  ONET_MINI_IP_METADATA,
-  RIASEC_DIMENSIONS,
-} from './src/data/onetMiniIp';
-import { DEMO_PRESETS } from './src/data/curatedQuestions';
-import {
-  matchOccupationsExploratory,
-  scoreManualOfficialRiasec,
-  scoreOfficialMiniIp,
-} from './src/lib/careerScoring';
-import { validateDiagnosticQuestion } from './src/lib/misconceptionEngine';
+import { validateDiagnosticQuestion } from './src/lib/misconceptionEngine.ts';
 import {
   addOrUpdateSessionQuestion,
   attachSseClient,
-  createDemoSessionForPreset,
   createSessionRecord,
   findSessionByCode,
   getPublicPresentationAnalytics,
@@ -38,24 +20,32 @@ import {
   reorderOrDeleteSessionQuestion,
   resetOrDeleteSession,
   saveToQuestionBank,
-  signAppToken,
   submitStudentResponse,
   transitionTeacherSession,
   verifyAppToken,
   verifyFirebaseIdToken,
-} from './server/classroomStore';
+} from './server/classroomStore.ts';
 import {
   generateAnonymizedClassInsights,
-  generateCareerExplorationGuide,
   generateDiagnosticDistractors,
   generateInterventionFollowUp,
   generateStructuredAssessment,
-} from './server/gemini';
-import { createAcademicRouter } from './server/academicRoutes';
-import type { DiagnosticQuestion, OnetOccupation } from './src/types/domain';
+} from './server/gemini.ts';
+import { createAcademicRouter } from './server/academicRoutes.ts';
+import { createAdminRouter } from './server/adminRoutes.ts';
+import {
+  resolveOrBootstrapGoogleStaff,
+  verifyStaffBearerToken,
+} from './server/rbacStore.ts';
+import type { DiagnosticQuestion } from './src/types/domain.ts';
+import type { StaffAccountPublic } from './src/types/rbac.ts';
+
+const firebaseConfig = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), 'firebase-applet-config.json'), 'utf8')
+) as { projectId: string };
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production';
+const IS_PROD = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 
 // --- Simple In-Memory Rate Limiter (protects AI & write routes) ---
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
@@ -80,36 +70,60 @@ function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
   };
 }
 
-// --- Caller Identity Extraction ---
+// --- Caller Identity Extraction (Strict Server-Enforced RBAC) ---
 interface TeacherAuthContext {
   uid: string;
-  isDemo: boolean;
   displayName?: string;
+  institutionId?: string;
+  institutionName?: string;
+}
+
+async function resolveStaffIdentity(
+  req: Request
+): Promise<
+  | { ok: true; identity: StaffAccountPublic }
+  | { ok: false; status: number; error: string }
+> {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+  const token = authHeader.slice(7).trim();
+  if (!token) {
+    return { ok: false, status: 401, error: 'Authentication required.' };
+  }
+
+  // 1. Check institutional staff Bearer token (email + password or passcode session)
+  const staffIdentity = verifyStaffBearerToken(token);
+  if (staffIdentity) {
+    return { ok: true, identity: staffIdentity };
+  }
+
+  // 2. Check Firebase Google ID token — ONLY succeeds if Google email matches an active IT-provisioned staff account (or Platform Owner)
+  const firebaseUser = await verifyFirebaseIdToken(token, firebaseConfig.projectId);
+  if (firebaseUser) {
+    return resolveOrBootstrapGoogleStaff({
+      email: firebaseUser.email,
+      emailVerified: firebaseUser.emailVerified,
+      displayName: firebaseUser.name || firebaseUser.email,
+    });
+  }
+
+  return { ok: false, status: 401, error: 'Invalid or expired session token.' };
 }
 
 async function resolveTeacherAuth(req: Request): Promise<TeacherAuthContext | null> {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
-  const token = authHeader.slice(7).trim();
-  if (!token) return null;
-
-  // 1. Check demo-teacher HMAC token first (for interactive hackathon demo without Google Sign-In)
-  const appPayload = verifyAppToken(token);
-  if (appPayload && appPayload.role === 'demo_teacher') {
-    return { uid: appPayload.sub, isDemo: true, displayName: 'Demo Educator' };
-  }
-
-  // 2. Verify Firebase Auth RS256 ID token against provisioned project
-  const firebaseUser = await verifyFirebaseIdToken(token, firebaseConfig.projectId);
-  if (firebaseUser) {
-    return {
-      uid: firebaseUser.uid,
-      isDemo: false,
-      displayName: firebaseUser.name || firebaseUser.email || 'Teacher',
-    };
-  }
-
-  return null;
+  const resolved = await resolveStaffIdentity(req);
+  if (!resolved.ok) return null;
+  const { identity } = resolved;
+  // Require temporary password to be changed before accessing professor or classroom APIs
+  if (identity.mustChangePassword) return null;
+  return {
+    uid: identity.id,
+    displayName: identity.fullName,
+    institutionId: identity.institutionId,
+    institutionName: identity.institutionName,
+  };
 }
 
 function requireTeacher(
@@ -120,7 +134,8 @@ function requireTeacher(
       const teacher = await resolveTeacherAuth(req);
       if (!teacher) {
         res.status(401).json({
-          error: 'Teacher authentication required. Sign in with Google or launch Interactive Demo mode.',
+          error:
+            'Educator authentication required. Sign in with your institutional credentials.',
         });
         return;
       }
@@ -230,40 +245,14 @@ async function startServer() {
       geminiConfigured: Boolean(
         process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'MY_GEMINI_API_KEY'
       ),
-      onetDatabaseVersion: onetOccupationsData.databaseVersion,
-      onetOccupationCount: onetOccupationsData.count,
     });
   });
+
+  // --- Multi-Tenant Institutional RBAC, Staff Login & IT Admin Console Routes ---
+  app.use('/api', createAdminRouter({ resolveStaffIdentity, rateLimit }));
 
   // --- Course-Centric Academic Intelligence, Auth, Excel & Student Portal Routes ---
   app.use('/api', createAcademicRouter({ resolveTeacherAuth, rateLimit }));
-
-  // --- Demo Teacher Bootstrap (Scoped ephemeral demo owner token + preset launch) ---
-  app.post('/api/demo/bootstrap', rateLimit('demo', 30, 60_000), (req, res) => {
-    const presetId = typeof req.body?.presetId === 'string' ? req.body.presetId : DEMO_PRESETS[0].id;
-    const existingTeacher = req.headers.authorization?.startsWith('Bearer ')
-      ? verifyAppToken(req.headers.authorization.slice(7).trim())
-      : null;
-
-    const demoTeacherId =
-      existingTeacher?.role === 'demo_teacher'
-        ? existingTeacher.sub
-        : `demo-teacher-${crypto.randomBytes(6).toString('hex')}`;
-    const demoToken = signAppToken({ role: 'demo_teacher', sub: demoTeacherId }, 43200);
-
-    const created = createDemoSessionForPreset(demoTeacherId, presetId);
-    res.status(201).json({
-      demoTeacherId,
-      demoToken,
-      session: created.session,
-      questions: created.questions,
-      publicState: getPublicSessionState(created.session.id),
-    });
-  });
-
-  app.get('/api/demo/presets', (_req, res) => {
-    res.json({ presets: DEMO_PRESETS });
-  });
 
   // --- Teacher Session Management ---
   app.get(
@@ -389,8 +378,7 @@ async function startServer() {
   app.get(
     '/api/sessions/:sessionId/analytics',
     requireTeacher((req, res, teacher) => {
-      const mode = req.query.mode === 'synthetic_demo' ? 'synthetic_demo' : 'live';
-      const report = getTeacherAnalytics(req.params.sessionId, teacher.uid, mode);
+      const report = getTeacherAnalytics(req.params.sessionId, teacher.uid);
       if (!report) {
         res.status(404).json({ error: 'Classroom analytics not found or access denied.' });
         return;
@@ -440,7 +428,7 @@ async function startServer() {
   app.delete(
     '/api/sessions/:sessionId',
     requireTeacher((req, res, teacher) => {
-      const action = req.query.reset === 'true' ? 'reset_demo' : 'delete';
+      const action = req.query.reset === 'true' ? 'reset' : 'delete';
       const result = resetOrDeleteSession({
         sessionId: req.params.sessionId,
         ownerId: teacher.uid,
@@ -695,9 +683,8 @@ async function startServer() {
     rateLimit('ai_teacher', 15, 60_000),
     requireTeacher(async (req, res, teacher) => {
       const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId : '';
-      const mode = req.body?.mode === 'synthetic_demo' ? 'synthetic_demo' : 'live';
       const detail = getTeacherSessionDetail(sessionId, teacher.uid);
-      const report = getTeacherAnalytics(sessionId, teacher.uid, mode);
+      const report = getTeacherAnalytics(sessionId, teacher.uid);
       if (!detail || !report) {
         res.status(404).json({ error: 'Session analytics not found or access denied.' });
         return;
@@ -723,183 +710,9 @@ async function startServer() {
     })
   );
 
-  // --- Career Orientation (Official O*NET Mini-IP 2016 & O*NET 31.0 Database) ---
-  app.get('/api/careers/questionnaire', (_req, res) => {
-    res.json({
-      metadata: ONET_MINI_IP_METADATA,
-      instructions: OFFICIAL_INSTRUCTIONS,
-      responseAnchors: OFFICIAL_RESPONSE_ANCHORS,
-      // Do NOT expose RIASEC dimension during questionnaire administration; server scores deterministically
-      items: OFFICIAL_MINI_IP_ITEMS.map(({ index, text }) => ({ index, text })),
-    });
-  });
-
-  app.post('/api/careers/score', rateLimit('careers_score', 60, 60_000), (req, res) => {
-    try {
-      if (req.body?.mode === 'manual_official_scores') {
-        const schema = z.object({
-          mode: z.literal('manual_official_scores'),
-          maxPossiblePerDimension: z.number().min(10).max(100).default(40),
-          scores: z.object({
-            R: z.number().min(0).max(100),
-            I: z.number().min(0).max(100),
-            A: z.number().min(0).max(100),
-            S: z.number().min(0).max(100),
-            E: z.number().min(0).max(100),
-            C: z.number().min(0).max(100),
-          }),
-        });
-        const parsed = schema.safeParse(req.body);
-        if (!parsed.success) {
-          res.status(400).json({ error: 'Enter valid numeric RIASEC scores.' });
-          return;
-        }
-        const profile = scoreManualOfficialRiasec(
-          parsed.data.scores,
-          parsed.data.maxPossiblePerDimension
-        );
-        const matches = matchOccupationsExploratory(
-          profile,
-          onetOccupationsData.occupations as OnetOccupation[],
-          18
-        );
-        res.json({ profile, matches });
-        return;
-      }
-
-      const answersRaw = req.body?.answers;
-      if (!answersRaw || typeof answersRaw !== 'object') {
-        res.status(400).json({ error: 'All 30 Mini-IP item answers are required.' });
-        return;
-      }
-      const answers: Record<number, number> = {};
-      for (const [k, v] of Object.entries(answersRaw)) {
-        answers[Number(k)] = Number(v);
-      }
-      const profile = scoreOfficialMiniIp(answers);
-      const matches = matchOccupationsExploratory(
-        profile,
-        onetOccupationsData.occupations as OnetOccupation[],
-        18
-      );
-      res.json({ profile, matches });
-    } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Unable to score questionnaire.',
-      });
-    }
-  });
-
-  app.get('/api/careers/occupations', (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
-    const dim = typeof req.query.dimension === 'string' ? req.query.dimension.toUpperCase() : '';
-    const jobZone = req.query.jobZone ? Number(req.query.jobZone) : null;
-
-    let items = onetOccupationsData.occupations as OnetOccupation[];
-    if (q) {
-      items = items.filter(
-        (o) =>
-          o.title.toLowerCase().includes(q) ||
-          o.description.toLowerCase().includes(q) ||
-          o.code.toLowerCase().includes(q)
-      );
-    }
-    if (['R', 'I', 'A', 'S', 'E', 'C'].includes(dim)) {
-      items = items.filter((o) => {
-        const sorted = (Object.entries(o.riasec) as Array<[string, number]>).sort(
-          (a, b) => b[1] - a[1]
-        );
-        return sorted[0][0] === dim || sorted[1][0] === dim;
-      });
-    }
-    if (jobZone && jobZone >= 1 && jobZone <= 5) {
-      items = items.filter((o) => o.jobZone === jobZone);
-    }
-
-    res.json({
-      databaseVersion: onetOccupationsData.databaseVersion,
-      license: onetOccupationsData.license,
-      scaleNote: onetOccupationsData.scaleNote,
-      jobZones: onetOccupationsData.jobZones,
-      riasecDimensions: RIASEC_DIMENSIONS,
-      count: items.length,
-      occupations: items,
-    });
-  });
-
-  app.get('/api/careers/occupations/:code', (req, res) => {
-    const occ = (onetOccupationsData.occupations as OnetOccupation[]).find(
-      (o) => o.code === req.params.code
-    );
-    if (!occ) {
-      res.status(404).json({ error: 'Occupation not found in O*NET 31.0 catalog.' });
-      return;
-    }
-    const related = (onetOccupationsData.occupations as OnetOccupation[]).filter((o) =>
-      occ.relatedCodes.includes(o.code)
-    );
-    res.json({
-      occupation: occ,
-      relatedOccupations: related,
-      jobZoneDetail:
-        (onetOccupationsData.jobZones as Record<string, unknown>)[String(occ.jobZone)] ?? null,
-    });
-  });
-
-  app.post('/api/ai/career-guide', rateLimit('ai_career', 8, 60_000), async (req, res) => {
-    try {
-      const schema = z.object({
-        scores: z.object({
-          R: z.number().min(0).max(100),
-          I: z.number().min(0).max(100),
-          A: z.number().min(0).max(100),
-          S: z.number().min(0).max(100),
-          E: z.number().min(0).max(100),
-          C: z.number().min(0).max(100),
-        }),
-        maxPossiblePerDimension: z.number().min(10).max(100).default(20),
-        leadingDimensions: z.array(z.string().max(30)).min(1).max(6),
-        matchedOccupationCodes: z.array(z.string().max(20)).min(1).max(10),
-        optionalStudentQuestion: z.string().max(300).optional(),
-        optionalEducationPreference: z.string().max(120).optional(),
-      });
-      const parsed = schema.safeParse(req.body);
-      if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid career guide request.' });
-        return;
-      }
-
-      const matchedOccupations = (onetOccupationsData.occupations as OnetOccupation[]).filter((o) =>
-        parsed.data.matchedOccupationCodes.includes(o.code)
-      );
-      if (matchedOccupations.length === 0) {
-        res.status(400).json({ error: 'No valid official O*NET occupations were provided.' });
-        return;
-      }
-
-      const guide = await generateCareerExplorationGuide({
-        scores: parsed.data.scores,
-        maxPossiblePerDimension: parsed.data.maxPossiblePerDimension,
-        leadingDimensions: parsed.data.leadingDimensions,
-        matchedOccupations: matchedOccupations.map((o) => ({
-          code: o.code,
-          title: o.title,
-          description: o.description,
-          jobZone: o.jobZone,
-        })),
-        optionalStudentQuestion: parsed.data.optionalStudentQuestion,
-        optionalEducationPreference: parsed.data.optionalEducationPreference,
-      });
-      res.json({ guide });
-    } catch (err) {
-      res.status(500).json({
-        error: err instanceof Error ? err.message : 'Unable to generate AI career exploration guide.',
-      });
-    }
-  });
-
   // --- Vite Dev Middleware / Production Static Hosting ---
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -923,8 +736,9 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, process.env.HOST || (IS_PROD ? '0.0.0.0' : '127.0.0.1'), () => {
-    console.log(`ConceptLens server listening on http://0.0.0.0:${PORT}`);
+  const host = process.env.HOST || '0.0.0.0';
+  app.listen(PORT, host, () => {
+    console.log(`ConceptLens server listening on http://${host}:${PORT}`);
   });
 }
 

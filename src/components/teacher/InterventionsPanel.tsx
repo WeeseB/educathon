@@ -17,7 +17,6 @@ import {
   Sparkles,
   Target,
 } from 'lucide-react';
-import { BUILTIN_MISCONCEPTIONS } from '../../data/curatedQuestions';
 import { MathText } from '../MathText';
 import type {
   ClassMisconceptionSummary,
@@ -29,8 +28,6 @@ import type {
 interface InterventionsPanelProps {
   session: ClassroomSession;
   report: ClassroomAnalyticsReport | null;
-  analyticsMode: 'live' | 'synthetic_demo';
-  onChangeMode: (mode: 'live' | 'synthetic_demo') => void;
   preselectedMisconception: ClassMisconceptionSummary | null;
   getAuthHeaders: () => Promise<Record<string, string>>;
   onInterventionRegistered: (publishQuestionId?: string) => Promise<void>;
@@ -39,36 +36,16 @@ interface InterventionsPanelProps {
 export const InterventionsPanel: React.FC<InterventionsPanelProps> = ({
   session,
   report,
-  analyticsMode,
-  onChangeMode,
   preselectedMisconception,
   getAuthHeaders,
   onInterventionRegistered,
 }) => {
-  const availableMisconceptions =
-    report && report.misconceptionSummaries.length > 0
-      ? report.misconceptionSummaries
-      : Object.values(BUILTIN_MISCONCEPTIONS)
-          .filter((m) => m.subject.toLowerCase() === session.subject.toLowerCase())
-          .map((m) => ({
-            misconceptionId: m.id,
-            title: m.title,
-            description: m.description,
-            learningObjective: m.learningObjective,
-            recommendedIntervention: m.possibleIntervention,
-            studentsAssessed: 0,
-            studentsWithSupportingEvidence: 0,
-            studentsWithPreliminaryIndication: 0,
-            studentsWithRepeatedIndication: 0,
-            studentsWithMixedEvidence: 0,
-            studentsWithImprovementObserved: 0,
-            highConfidenceErrorCount: 0,
-          }));
+  const availableMisconceptions = report?.misconceptionSummaries ?? [];
 
   const [selectedId, setSelectedId] = useState<string>(
     preselectedMisconception?.misconceptionId ||
       availableMisconceptions[0]?.misconceptionId ||
-      'MATH.ORDER_OF_OPERATIONS.LEFT_TO_RIGHT'
+      ''
   );
   const [teachingNote, setTeachingNote] = useState(
     preselectedMisconception?.recommendedIntervention || ''
@@ -84,8 +61,11 @@ export const InterventionsPanel: React.FC<InterventionsPanelProps> = ({
       setTeachingNote(preselectedMisconception.recommendedIntervention);
       setDraftQuestion(null);
       setSuccess(null);
+    } else if (!selectedId && availableMisconceptions[0]) {
+      setSelectedId(availableMisconceptions[0].misconceptionId);
+      setTeachingNote(availableMisconceptions[0].recommendedIntervention);
     }
-  }, [preselectedMisconception]);
+  }, [preselectedMisconception, availableMisconceptions, selectedId]);
 
   const currentMisconception =
     availableMisconceptions.find((m) => m.misconceptionId === selectedId) ??
@@ -181,42 +161,16 @@ export const InterventionsPanel: React.FC<InterventionsPanelProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Header + Dataset Toggle */}
+      {/* Header */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
-              Closed-Loop Educational Interventions
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Address a surfaced misconception, generate a fresh verification question, and inspect
-              matched-cohort before-and-after understanding.
-            </p>
-          </div>
-          <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-1 bg-slate-50 dark:bg-slate-800 shrink-0">
-            <button
-              type="button"
-              onClick={() => onChangeMode('live')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                analyticsMode === 'live'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Live Session
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode('synthetic_demo')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                analyticsMode === 'synthetic_demo'
-                  ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              Synthetic Demo Comparison
-            </button>
-          </div>
+        <div>
+          <h2 className="text-xl font-display font-bold text-slate-900 dark:text-slate-50">
+            Closed-Loop Educational Interventions
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
+            Address a surfaced misconception, generate a fresh verification question, and inspect
+            matched-cohort before-and-after understanding.
+          </p>
         </div>
       </div>
 
@@ -391,17 +345,9 @@ export const InterventionsPanel: React.FC<InterventionsPanelProps> = ({
         {comparisons.length === 0 ? (
           <div className="py-8 text-center border border-dashed border-slate-300 dark:border-slate-700 rounded-lg space-y-2">
             <p className="text-sm text-slate-600 dark:text-slate-400">
-              No completed before-and-after interventions in this dataset yet.
+              No completed before-and-after interventions in this session yet. Publish a
+              verification question above to measure matched-cohort learning shifts.
             </p>
-            {analyticsMode === 'live' && (
-              <button
-                type="button"
-                onClick={() => onChangeMode('synthetic_demo')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 rounded-lg"
-              >
-                <span>Preview Matched-Cohort Comparison in Synthetic Demo</span>
-              </button>
-            )}
           </div>
         ) : (
           comparisons.map((comp) => {

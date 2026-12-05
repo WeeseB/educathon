@@ -1,4 +1,3 @@
-import { BUILTIN_MISCONCEPTIONS } from '../data/curatedQuestions';
 import type {
   ClassroomAnalyticsReport,
   ClassroomParticipant,
@@ -12,7 +11,7 @@ import type {
   StudentAnalyticsRecord,
   StudentMisconceptionEvidence,
   StudentResponse,
-} from '../types/domain';
+} from '../types/domain.ts';
 
 /**
  * Normalizes a misconception identifier to a stable canonical format:
@@ -266,7 +265,6 @@ export function getMisconceptionMetadata(
 ): MisconceptionDefinition {
   const normId = normalizeMisconceptionId(misconceptionId) ?? misconceptionId;
   if (customCatalog[normId]) return customCatalog[normId];
-  if (BUILTIN_MISCONCEPTIONS[normId]) return BUILTIN_MISCONCEPTIONS[normId];
 
   // Derive clean metadata from the first question option referencing this misconception
   for (const q of questions) {

@@ -2,16 +2,8 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import * as XLSX from 'xlsx';
-import {
-  createMgt440DemoSeed,
-  DEMO_PROFESSOR_EMAIL,
-  DEMO_PROFESSOR_PASSWORD,
-  DEMO_PROFESSOR_UID,
-  DEMO_STUDENT_PASSWORD,
-  MGT440_COURSE_ID,
-  MGT440_INSTITUTION_ID,
-} from './demo/mgt440Demo';
-import { computeCourseAnalytics, roundDisplay, validateItemMappingAllocation } from '../src/lib/outcomeEngine';
+export const DEFAULT_INSTITUTION_ID = 'inst-default';
+import { computeCourseAnalytics, roundDisplay, validateItemMappingAllocation } from '../src/lib/outcomeEngine.ts';
 import type {
   AssessmentRubric,
   AuditLogEntry,
@@ -25,8 +17,13 @@ import type {
   RubricEvaluationRecord,
   StudentAssessmentGrade,
   StudentProfile,
-} from '../src/types/academic';
-import { signAppToken, verifyAppToken } from './classroomStore';
+} from '../src/types/academic.ts';
+import type {
+  AdminAuditEntry,
+  InstitutionRecord,
+  StaffAccountPublic,
+} from '../src/types/rbac.ts';
+import { signAppToken, verifyAppToken } from './classroomStore.ts';
 
 /**
  * IdentityProvider abstraction ready for future institutional OIDC/SAML/Moodle OAuth
@@ -39,8 +36,9 @@ export interface AuthenticatedStudentIdentity {
   firstName: string;
   lastName: string;
   email?: string;
+  mustChangePassword?: boolean;
   isSyntheticDemo: boolean;
-  provider: 'demo_university_identity';
+  provider: 'university_identity';
 }
 
 export interface IdentityProvider {
@@ -54,12 +52,16 @@ export interface IdentityProvider {
   }): AuthenticatedStudentIdentity | null;
 }
 
-interface StoredCredential {
+export interface StoredCredential {
   saltHex: string;
   hashHex: string;
 }
 
-interface AcademicStateFile {
+export interface StaffAccountInternal extends Omit<StaffAccountPublic, 'institutionName'> {
+  tokenVersion: number;
+}
+
+export interface AcademicStateFile {
   courses: Record<string, CourseRecord>;
   studentsByUserId: Record<string, StudentProfile>;
   enrolments: CourseEnrolment[];
@@ -73,6 +75,12 @@ interface AcademicStateFile {
   /** Professor-authored exercise bank, per course. */
   exerciseBank?: Record<string, BankExercise>;
   exerciseBankSeededCourseIds?: string[];
+  /** Multi-tenant institutional RBAC state & salted scrypt password hashes */
+  institutions?: Record<string, InstitutionRecord>;
+  staffAccounts?: Record<string, StaffAccountInternal>;
+  staffCredentials?: Record<string, StoredCredential>;
+  studentCredentials?: Record<string, StoredCredential>;
+  adminAuditLogs?: AdminAuditEntry[];
 }
 
 export interface BankExercise {
@@ -102,84 +110,116 @@ if (!fs.existsSync(STATE_FILE_PATH) && fs.existsSync(LEGACY_STATE_FILE_PATH)) {
   fs.renameSync(LEGACY_STATE_FILE_PATH, STATE_FILE_PATH);
 }
 
-function hashPassword(password: string, saltHex?: string): StoredCredential {
+export function hashPassword(password: string, saltHex?: string): StoredCredential {
   const salt = saltHex || crypto.randomBytes(16).toString('hex');
   const derived = crypto.scryptSync(password, salt, 32).toString('hex');
   return { saltHex: salt, hashHex: derived };
 }
 
-function verifyPassword(password: string, cred: StoredCredential): boolean {
+export function verifyPassword(password: string, cred: StoredCredential): boolean {
   const candidate = crypto.scryptSync(password, cred.saltHex, 32);
   const stored = Buffer.from(cred.hashHex, 'hex');
   if (candidate.length !== stored.length) return false;
   return crypto.timingSafeEqual(candidate, stored);
 }
 
-// Credential table (salted scrypt hashes only — never plaintext passwords)
-const studentCredentials = new Map<string, StoredCredential>();
-const professorDemoCredential = hashPassword(DEMO_PROFESSOR_PASSWORD);
-
-function ensureStudentCredential(userId: string, initialPassword = DEMO_STUDENT_PASSWORD): void {
-  if (!studentCredentials.has(userId)) {
-    studentCredentials.set(userId, hashPassword(initialPassword));
+function getStudentCredentialStore(state: AcademicStateFile = academicState): Record<string, StoredCredential> {
+  if (!state.studentCredentials) {
+    state.studentCredentials = {};
   }
+  return state.studentCredentials;
+}
+
+function setStudentCredentialHash(state: AcademicStateFile, userId: string, password: string): void {
+  const creds = getStudentCredentialStore(state);
+  creds[userId] = hashPassword(password);
 }
 
 function createInitialState(): AcademicStateFile {
-  const seed = createMgt440DemoSeed(DEMO_PROFESSOR_UID);
-  const state: AcademicStateFile = {
-    courses: { [seed.course.id]: seed.course },
+  return {
+    courses: {},
     studentsByUserId: {},
-    enrolments: [...seed.enrolments],
+    enrolments: [],
     assessments: {},
     grades: {},
     gradeRevisions: [],
     gradeImports: [],
     rubrics: {},
     rubricEvaluations: {},
-    auditLogs: [
-      {
-        id: 'audit-seed-1',
-        courseId: seed.course.id,
-        category: 'syllabus',
-        actorUid: DEMO_PROFESSOR_UID,
-        actorName: seed.course.ownerName,
-        summary: 'Approved MGT 440 Fall 2026 syllabus v1 (3 source inconsistencies flagged for confirmation).',
-        timestamp: seed.course.createdAt,
-      },
-    ],
+    auditLogs: [],
+    institutions: {},
+    staffAccounts: {},
+    staffCredentials: {},
+    studentCredentials: {},
+    adminAuditLogs: [],
   };
+}
 
-  for (const s of seed.students) {
-    state.studentsByUserId[s.userId] = s;
-    ensureStudentCredential(s.userId);
+function stripLegacyDemoData(state: AcademicStateFile): boolean {
+  let mutated = false;
+  const demoCourseIds = new Set<string>();
+  for (const [id, course] of Object.entries(state.courses || {})) {
+    if (course.isDemonstrationCourse) {
+      demoCourseIds.add(id);
+      delete state.courses[id];
+      mutated = true;
+    }
   }
-  for (const a of seed.assessments) {
-    state.assessments[a.id] = a;
+  const demoStudentUids = new Set<string>();
+  for (const [uid, stu] of Object.entries(state.studentsByUserId || {})) {
+    if (stu.isSyntheticDemo) {
+      demoStudentUids.add(uid);
+      delete state.studentsByUserId[uid];
+      mutated = true;
+    }
   }
-  for (const g of seed.grades) {
-    state.grades[`${g.assessmentId}::${g.studentUserId}`] = g;
+  if (demoCourseIds.size > 0 || demoStudentUids.size > 0) {
+    state.enrolments = (state.enrolments || []).filter(
+      (e) => !demoCourseIds.has(e.courseId) && !demoStudentUids.has(e.studentUserId)
+    );
+    for (const [id, a] of Object.entries(state.assessments || {})) {
+      if (demoCourseIds.has(a.courseId)) delete state.assessments[id];
+    }
+    for (const [key, g] of Object.entries(state.grades || {})) {
+      if (demoCourseIds.has(g.courseId) || demoStudentUids.has(g.studentUserId)) {
+        delete state.grades[key];
+      }
+    }
+    for (const [id, r] of Object.entries(state.rubrics || {})) {
+      if (demoCourseIds.has(r.courseId)) delete state.rubrics[id];
+    }
+    for (const [id, ev] of Object.entries(state.rubricEvaluations || {})) {
+      if (demoCourseIds.has(ev.courseId)) delete state.rubricEvaluations[id];
+    }
+    state.gradeRevisions = (state.gradeRevisions || []).filter(
+      (r) => !demoCourseIds.has(r.courseId)
+    );
+    state.gradeImports = (state.gradeImports || []).filter(
+      (imp) => !demoCourseIds.has(imp.courseId)
+    );
+    state.auditLogs = (state.auditLogs || []).filter((l) => !demoCourseIds.has(l.courseId));
   }
-  for (const r of seed.rubrics) {
-    state.rubrics[r.id] = r;
-  }
-  for (const ev of seed.rubricEvaluations) {
-    state.rubricEvaluations[ev.id] = ev;
-  }
-  return state;
+  return mutated;
 }
 
 function loadOrInitializeState(): AcademicStateFile {
   try {
     if (fs.existsSync(STATE_FILE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(STATE_FILE_PATH, 'utf8')) as AcademicStateFile;
-      if (parsed && parsed.courses && parsed.courses[MGT440_COURSE_ID]) {
+      if (parsed && parsed.courses && typeof parsed.courses === 'object') {
+        const cleaned = stripLegacyDemoData(parsed);
+        if (!parsed.institutions) parsed.institutions = {};
+        if (!parsed.staffAccounts) parsed.staffAccounts = {};
+        if (!parsed.staffCredentials) parsed.staffCredentials = {};
+        if (!parsed.studentCredentials) parsed.studentCredentials = {};
+        if (!parsed.adminAuditLogs) parsed.adminAuditLogs = [];
         for (const [uid, stu] of Object.entries(parsed.studentsByUserId || {})) {
-          // Only synthetic demo accounts use the demo password; real accounts stay locked until a reset flow exists.
-          ensureStudentCredential(
-            uid,
-            stu.isSyntheticDemo ? DEMO_STUDENT_PASSWORD : crypto.randomBytes(24).toString('hex')
-          );
+          stu.hasConfiguredPassword = Boolean(parsed.studentCredentials[uid]);
+          if (!stu.accountStatus) stu.accountStatus = 'active';
+          if (typeof stu.tokenVersion !== 'number') stu.tokenVersion = 1;
+        }
+        if (cleaned) {
+          persistState(parsed);
         }
         return parsed;
       }
@@ -200,6 +240,14 @@ function loadOrInitializeState(): AcademicStateFile {
 }
 
 const academicState: AcademicStateFile = loadOrInitializeState();
+
+export function getAcademicStateInternal(): AcademicStateFile {
+  return academicState;
+}
+
+export function persistAcademicState(): void {
+  persistState(academicState);
+}
 
 function persistState(state: AcademicStateFile = academicState): void {
   // Atomic write (temp file + rename). Errors propagate so callers never report a false success.
@@ -222,19 +270,20 @@ export function appendAuditLog(entry: Omit<AuditLogEntry, 'id' | 'timestamp'>): 
   return rec;
 }
 
-// --- Identity Provider (Demo University Auth — Abstracted for Future Institutional SSO/OIDC/SAML) ---
-export const demoUniversityIdentityProvider: IdentityProvider = {
-  providerId: 'demo_university_identity',
-  label: 'Demonstration University Student Identity (Not connected to live institutional Moodle SSO)',
+// --- Identity Provider (University Student Identity — Abstracted for Institutional SSO/OIDC/SAML) ---
+export const universityIdentityProvider: IdentityProvider = {
+  providerId: 'university_identity',
+  label: 'Institutional Student Identity Provider',
   isInstitutionalSsoActive: false,
   authenticateStudent({ institutionId, studentId, password }) {
     const cleanSid = studentId.trim();
-    const cleanInst = (institutionId || MGT440_INSTITUTION_ID).trim();
+    const cleanInst = (institutionId || '').trim();
     const student = Object.values(academicState.studentsByUserId).find(
-      (s) => s.studentId === cleanSid && s.institutionId === cleanInst
+      (s) => s.studentId === cleanSid && (!cleanInst || s.institutionId === cleanInst)
     );
     if (!student) return null;
-    const cred = studentCredentials.get(student.userId);
+    if (student.accountStatus === 'suspended') return null;
+    const cred = getStudentCredentialStore()[student.userId];
     if (!cred || !verifyPassword(password, cred)) return null;
     return {
       userId: student.userId,
@@ -243,62 +292,33 @@ export const demoUniversityIdentityProvider: IdentityProvider = {
       firstName: student.firstName,
       lastName: student.lastName,
       email: student.email,
-      isSyntheticDemo: student.isSyntheticDemo,
-      provider: 'demo_university_identity',
+      mustChangePassword: Boolean(student.mustChangePassword),
+      isSyntheticDemo: false,
+      provider: 'university_identity',
     };
   },
 };
-
-export function authenticateDemoProfessor(email: string, password: string): {
-  token: string;
-  uid: string;
-  displayName: string;
-  email: string;
-} | null {
-  if (email.trim().toLowerCase() !== DEMO_PROFESSOR_EMAIL.toLowerCase()) return null;
-  if (!verifyPassword(password, professorDemoCredential)) return null;
-  const token = signAppToken({ role: 'demo_teacher', sub: DEMO_PROFESSOR_UID }, 43200);
-  return {
-    token,
-    uid: DEMO_PROFESSOR_UID,
-    displayName: 'Dr. Samira Khoury (Demo Professor)',
-    email: DEMO_PROFESSOR_EMAIL,
-  };
-}
-
-export function issueDemoProfessorSession(): {
-  token: string;
-  uid: string;
-  displayName: string;
-  email: string;
-} {
-  // One-click visitors get a READ-ONLY viewer identity for the shared demo course.
-  const viewerUid = `demo-viewer-${crypto.randomBytes(6).toString('hex')}`;
-  const token = signAppToken({ role: 'demo_teacher', sub: viewerUid }, 43200);
-  return {
-    token,
-    uid: viewerUid,
-    displayName: 'Demo Visitor (read-only)',
-    email: DEMO_PROFESSOR_EMAIL,
-  };
-}
 
 export function authenticateStudentAccount(params: {
   institutionId?: string;
   studentId: string;
   password: string;
 }): { token: string; identity: AuthenticatedStudentIdentity } | null {
-  const identity = demoUniversityIdentityProvider.authenticateStudent({
-    institutionId: params.institutionId || MGT440_INSTITUTION_ID,
+  const identity = universityIdentityProvider.authenticateStudent({
+    institutionId: params.institutionId || '',
     studentId: params.studentId,
     password: params.password,
   });
   if (!identity) return null;
-  // Sign HMAC Bearer token scoped strictly to this student's internal userId
+  const student = academicState.studentsByUserId[identity.userId];
+  const tokenVersion = student?.tokenVersion ?? 1;
+  // Sign HMAC Bearer token scoped strictly to this student's internal userId and live tokenVersion
   const token = signAppToken(
     {
       role: 'student',
       sub: identity.userId,
+      institutionId: identity.institutionId,
+      tokenVersion,
       sessionId: `account:${identity.institutionId}:${identity.studentId}`,
     },
     43200
@@ -312,7 +332,9 @@ export function verifyStudentAccountToken(token: string | null | undefined): Aut
     return null;
   }
   const student = academicState.studentsByUserId[payload.sub];
-  if (!student) return null;
+  if (!student || student.accountStatus === 'suspended') return null;
+  const expectedVer = student.tokenVersion ?? 1;
+  if ((payload.tokenVersion ?? 1) !== expectedVer) return null;
   return {
     userId: student.userId,
     studentId: student.studentId,
@@ -320,50 +342,68 @@ export function verifyStudentAccountToken(token: string | null | undefined): Aut
     firstName: student.firstName,
     lastName: student.lastName,
     email: student.email,
-    isSyntheticDemo: student.isSyntheticDemo,
-    provider: 'demo_university_identity',
+    mustChangePassword: Boolean(student.mustChangePassword),
+    isSyntheticDemo: false,
+    provider: 'university_identity',
   };
 }
 
-export function listDemoStudentProfiles(): Array<{
-  studentId: string;
-  firstName: string;
-  lastName: string;
-  archetype: string;
-  description: string;
-}> {
-  const descriptions: Record<string, string> = {
-    improving: 'CLO2 improved from 4/10 (40%) on Test 1 to 8/10 (80%) on Test 2 (+40 pp)',
-    persistent_gap: 'Persistent performance gaps on CLO2 and CLO5 across both tests',
-    insufficient_evidence: 'Absent for Test 1; partial evidence on Test 2 — demonstrates missing vs zero handling',
-    consistently_strong: 'Consistently strong attainment across all assessed learning outcomes',
+export function changeStudentOwnPassword(params: {
+  userId: string;
+  currentPassword: string;
+  newPassword: string;
+}): { ok: true; token: string; identity: AuthenticatedStudentIdentity } | { ok: false; error: string } {
+  const student = academicState.studentsByUserId[params.userId];
+  if (!student || student.accountStatus === 'suspended') {
+    return { ok: false, error: 'Student account not found or suspended.' };
+  }
+  const creds = getStudentCredentialStore();
+  const existingCred = creds[student.userId];
+  if (!existingCred || !verifyPassword(params.currentPassword, existingCred)) {
+    return { ok: false, error: 'Current password is incorrect.' };
+  }
+  if (params.newPassword.length < 8 || !/[A-Za-z]/.test(params.newPassword) || !/\d/.test(params.newPassword)) {
+    return { ok: false, error: 'New password must be at least 8 characters and include letters and numbers.' };
+  }
+  if (params.currentPassword === params.newPassword) {
+    return { ok: false, error: 'Choose a new password different from your temporary password.' };
+  }
+  creds[student.userId] = hashPassword(params.newPassword);
+  student.mustChangePassword = false;
+  student.hasConfiguredPassword = true;
+  student.tokenVersion = (student.tokenVersion ?? 1) + 1;
+  persistState();
+
+  const identity: AuthenticatedStudentIdentity = {
+    userId: student.userId,
+    studentId: student.studentId,
+    institutionId: student.institutionId,
+    firstName: student.firstName,
+    lastName: student.lastName,
+    email: student.email,
+    mustChangePassword: false,
+    isSyntheticDemo: false,
+    provider: 'university_identity',
   };
-  return Object.values(academicState.studentsByUserId)
-    .filter((s) =>
-      ['improving', 'persistent_gap', 'insufficient_evidence', 'consistently_strong'].includes(
-        s.demoArchetype || ''
-      )
-    )
-    .map((s) => ({
-      studentId: s.studentId,
-      firstName: s.firstName,
-      lastName: s.lastName,
-      archetype: s.demoArchetype || 'standard',
-      description: descriptions[s.demoArchetype || ''] || 'Synthetic demo student',
-    }));
+  const token = signAppToken(
+    {
+      role: 'student',
+      sub: student.userId,
+      institutionId: student.institutionId,
+      tokenVersion: student.tokenVersion,
+      sessionId: `account:${student.institutionId}:${student.studentId}`,
+    },
+    43200
+  );
+  return { ok: true, token, identity };
 }
 
 // --- RBAC Helper ---
 export function canProfessorAccessCourse(course: CourseRecord, professorUid: string): boolean {
-  if (course.ownerId === professorUid) return true;
-  // Authenticated professors can also view/explore the MGT 440 Demonstration Course in read/demo context,
-  // or if signed in as demo_teacher owning DEMO_PROFESSOR_UID.
-  if (course.isDemonstrationCourse && professorUid.startsWith('demo-viewer-')) return true;
-  return false;
+  return course.ownerId === professorUid;
 }
 
 export function canProfessorMutateCourse(course: CourseRecord, professorUid: string): boolean {
-  // Only the owner may change a course; one-click demo viewers are read-only.
   return course.ownerId === professorUid;
 }
 
@@ -592,6 +632,8 @@ export function enrollSingleStudent(params: {
   lastName: string;
   email?: string;
   groupName?: string;
+  initialPassword?: string;
+  mustChangePassword?: boolean;
 }): { ok: true; student: StudentProfile; enrolment: CourseEnrolment } | { ok: false; error: string } {
   const course = academicState.courses[params.courseId];
   if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
@@ -599,6 +641,16 @@ export function enrollSingleStudent(params: {
   }
   const cleanSid = params.studentId.trim();
   if (!cleanSid) return { ok: false, error: 'Student ID is required.' };
+
+  if (params.initialPassword && params.initialPassword.trim().length > 0) {
+    const pw = params.initialPassword.trim();
+    if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) {
+      return {
+        ok: false,
+        error: 'Initial student password must be at least 8 characters with letters and numbers.',
+      };
+    }
+  }
 
   // Reuse consistent student identity across courses in the same institution
   let student = Object.values(academicState.studentsByUserId).find(
@@ -613,13 +665,21 @@ export function enrollSingleStudent(params: {
       firstName: params.firstName.trim(),
       lastName: params.lastName.trim(),
       email: params.email?.trim() || undefined,
-      isSyntheticDemo: course.isDemonstrationCourse,
+      accountStatus: 'active',
+      mustChangePassword: Boolean(params.initialPassword ? (params.mustChangePassword ?? true) : false),
+      tokenVersion: 1,
+      hasConfiguredPassword: Boolean(params.initialPassword && params.initialPassword.trim()),
+      isSyntheticDemo: false,
     };
     academicState.studentsByUserId[userId] = student;
-    ensureStudentCredential(
-      userId,
-      course.isDemonstrationCourse ? DEMO_STUDENT_PASSWORD : crypto.randomBytes(24).toString('hex')
-    );
+    if (params.initialPassword && params.initialPassword.trim()) {
+      setStudentCredentialHash(academicState, userId, params.initialPassword.trim());
+    }
+  } else if (params.initialPassword && params.initialPassword.trim()) {
+    setStudentCredentialHash(academicState, student.userId, params.initialPassword.trim());
+    student.hasConfiguredPassword = true;
+    student.mustChangePassword = params.mustChangePassword ?? true;
+    student.tokenVersion = (student.tokenVersion ?? 1) + 1;
   }
 
   const dup = academicState.enrolments.find(
@@ -641,6 +701,43 @@ export function enrollSingleStudent(params: {
   academicState.enrolments.push(enrolment);
   persistState();
   return { ok: true, student, enrolment };
+}
+
+export function setCourseStudentPassword(params: {
+  courseId: string;
+  professorUid: string;
+  professorName: string;
+  studentUserId: string;
+  temporaryPassword: string;
+  mustChangePassword?: boolean;
+}): { ok: true; student: StudentProfile } | { ok: false; error: string } {
+  const course = academicState.courses[params.courseId];
+  if (!course || !canProfessorMutateCourse(course, params.professorUid)) {
+    return { ok: false, error: 'Course not found or access denied.' };
+  }
+  const enrolled = academicState.enrolments.some(
+    (e) => e.courseId === course.id && e.studentUserId === params.studentUserId
+  );
+  if (!enrolled) {
+    return { ok: false, error: 'Student is not enrolled in this course.' };
+  }
+  const student = academicState.studentsByUserId[params.studentUserId];
+  if (!student) {
+    return { ok: false, error: 'Student record not found.' };
+  }
+  const pw = params.temporaryPassword.trim();
+  if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) {
+    return {
+      ok: false,
+      error: 'Temporary password must be at least 8 characters and include letters and numbers.',
+    };
+  }
+  setStudentCredentialHash(academicState, student.userId, pw);
+  student.hasConfiguredPassword = true;
+  student.mustChangePassword = params.mustChangePassword ?? true;
+  student.tokenVersion = (student.tokenVersion ?? 1) + 1;
+  persistState();
+  return { ok: true, student };
 }
 
 export function updateEnrolmentStatus(params: {
@@ -668,8 +765,8 @@ export function updateEnrolmentStatus(params: {
 export function generateRosterTemplateXlsx(): Buffer {
   const ws = XLSX.utils.aoa_to_sheet([
     ['Student_ID', 'First_Name', 'Last_Name', 'Institutional_Email', 'Project_Group'],
-    ['002026101', 'Maya', 'Example', 'maya.example@students.demo', 'Team Alpha'],
-    ['002026102', 'Rami', 'Example', 'rami.example@students.demo', 'Team Alpha'],
+    ['002026101', 'Maya', 'Haddad', 'maya.haddad@university.edu', 'Team Alpha'],
+    ['002026102', 'Rami', 'Mansour', 'rami.mansour@university.edu', 'Team Alpha'],
   ]);
   // Force text format on Student_ID column to preserve leading zeros
   ws['!cols'] = [{ wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 30 }, { wch: 16 }];
