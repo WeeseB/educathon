@@ -56,6 +56,17 @@ export const InterventionsPanel: React.FC<InterventionsPanelProps> = ({
   const [success, setSuccess] = useState<string | null>(null);
 
   useEffect(() => {
+    setDraftQuestion(null);
+    setError(null);
+    setSuccess(null);
+    if (!preselectedMisconception) {
+      const first = availableMisconceptions[0];
+      setSelectedId(first?.misconceptionId || '');
+      setTeachingNote(first?.recommendedIntervention || '');
+    }
+  }, [session.id]);
+
+  useEffect(() => {
     if (preselectedMisconception) {
       setSelectedId(preselectedMisconception.misconceptionId);
       setTeachingNote(preselectedMisconception.recommendedIntervention);

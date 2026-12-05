@@ -1,46 +1,24 @@
-# ConceptLens — Project Specification (Revised Course-Centric Architecture)
+# ConceptLens — Production Architecture Specification
 
-**Tagline:** *Beyond grades. Understand learning.*
+**Tagline:** *Beyond grades. Understand learning — for Universities and Schools.*
 
-## 1. Product Mission & Scope
+## 1. Stakeholder Architecture
 
-**ConceptLens** is an institutional-grade, course-centric **Academic Learning Outcome Management, Examination Alignment, Exercise-Level Gradebook, Student Performance Analysis, Project Rubric, and Visual Reporting Platform** designed to operate alongside university Learning Management Systems such as Moodle.
+ConceptLens serves **four institutional roles** across **two tenant profiles** (`institutionType: 'university' | 'school'`):
 
-ConceptLens serves **two equally capable primary user roles**:
-1. **Professors / Instructors** — Persistent course workspaces spanning an entire academic semester (syllabus import & approval, verbatim CLOs & grouped SO/PLOs, CLO–PLO alignment matrix, 15-week teaching timeline, student roster import, paper examination upload + AI alignment analysis, exercise-level spreadsheet & Excel gradebook, draft/publish release controls, deterministic attainment analytics, configurable project rubrics, preserved live formative diagnostic quizzes, and visual Course Assessment Reports).
-2. **Students** — Authenticated university-style Student Portal (`Student ID` + password via an SSO-ready `IdentityProvider` abstraction) providing enrolled course dashboards, published assessment & exercise-level feedback, personal CLO mastery & reassessment progress over time, actionable learning-gap summaries, course schedule visibility, and direct entry into live classroom diagnostic quizzes.
+1. **Educators (`professor`, plus `co_teacher` & `ta_grader` collaborators)** — Course & class workspaces (`/professor`) adapting terminology and timelines automatically between **15-week university semesters** (`Course`, `Syllabus`, `CLO × PLO`) and **36-week K-12 school years** (`Class & Grade Level`, `Curriculum Plan`, `Learning Objective × Competency Standard`), integrated with real-time formative diagnostic quizzes (`/live-studio`, `/present/:sessionId`).
+2. **Students (`student`)** — Tenant-scoped Student Portal (`/student`, `/s/:shortCode`) supporting Student ID + password and Google Workspace SSO, published assessment/rubric breakdowns, Latest vs. Cumulative outcome progression, constructive study guidance, and 1-click live quiz entry (`/join`, `/classroom/:sessionId`).
+3. **Parents & Guardians (`parent`)** — Read-only Guardian Portal (`/parent`) linked to specific student records for reviewing published results, educator comments, learning goals, and scheduled assessments.
+4. **Institutional IT & Academic Leadership (`platform_admin`, `institution_admin`, `academic_dean`)** — Multi-tenant Administration & Oversight Console (`/admin`) with bulk CSV staff/student provisioning, cross-course syllabus/alignment/attainment analytics for Deans and Principals, co-teaching management, audit log export, and GDPR Art. 17 / Art. 20 student lifecycle tools.
 
-## 2. Explicit Scope Boundaries & Non-Goals
+## 2. Core Engineering Principles
 
-- **Career Orientation Module**: **PAUSED** (preserved in codebase, disabled via `FEATURES.careerOrientation = false` in `/src/config/features.ts`; zero active links, landing mentions, or active `/careers*` routes).
-- **Intentionally Excluded Features**:
-  - Accreditation evaluator / auditor portals, department head dashboards, or university administration portals.
-  - Payments, billing, parent portals, or student-facing AI tutoring / personalized AI practice exercise generators.
-  - AI generation or modification of formal paper examinations, online delivery of formal exams, or automated paper-exam grading.
-  - Fabricated official FIBAA/ABET rubrics, fabricated missing assessment weights, or fabricated cross-course accreditation attainment claims.
-
-## 3. Core Architectural Principles
-
-1. **Deterministic Outcome Engine (`/src/lib/outcomeEngine.ts`)**: All CLO scores, cohort attainment percentages, reassessment trends, and denominators are computed strictly deterministically from approved exercise-level marks — never by an LLM.
-   - Multi-CLO exercises enforce `sum(allocatedMaxMarks) <= item.maxMarks` to prevent double counting.
-   - Zero marks (`status: 'zero'`) are strictly distinguished from missing/not-graded (`not_graded`), `absent`, `exempt`, and `withdrawn`.
-   - Reassessments track both **Latest Attainment** and **Cumulative Attainment**, plus percentage-point improvement delta (e.g., 40% → 80% = +40 pp).
-   - Formative live quizzes are strictly separated from summative CLO attainment unless explicitly toggled in Attainment Policy.
-   - Programme/Student Outcome (SO/PLO) views preserve distinct outcome groups (e.g., `COMMON_PLO1` vs `MANAGEMENT_PLO1`) and present course-level contributions honestly without fabricating cross-course institutional attainment formulas.
-2. **Human-in-the-Loop AI Assistance (`/server/academicGemini.ts`)**:
-   - Powered by Gemini (`gemini-4-hydrogen`) with strict prompt-injection delimiters (`UNTRUSTED_DOCUMENT_START/END`) and Zod schema validation.
-   - Used exclusively for: (a) Syllabus extraction into a professor review/approval draft, (b) Formal paper examination alignment & coverage analysis, (c) Rubric extraction from uploaded rubric files, and (d) Grounded Course Assessment Report commentary using anonymized aggregate statistics only.
-3. **Strict Privacy & Role Isolation**:
-   - Students authenticate via Student ID (string preserving leading zeros) + salted `scrypt` hashed password (`IdentityProvider` interface ready for institutional OIDC/SAML/Moodle OAuth). Student IDs alone are never accepted.
-   - Students NEVER receive draft assessment grades, private examination documents, peer grades, or professor analytics.
-   - Reports support one-click **Anonymized / Aggregate-Only** mode (default ON for Excel & PDF sharing) and classroom **Name Masking** on the Student × CLO matrix.
-
-## 4. Official Reference Course (MGT 440 — Entrepreneurship)
-
-Seeded from the official Université La Sagesse **MGT 440 Entrepreneurship (Fall 2026)** syllabus PDF (`/public/assets/aistudio/MGT_440_SYLLABUS_fall_-2026_0d80d563.pdf`):
-- Verbatim 8 CLOs (`CLO1`–`CLO8`), 6 Common Bachelor PLOs (`COMMON_PLO1`–`6`), 3 Management Concentration PLOs (`MANAGEMENT_PLO1`–`3`), exact p. 4 CLO–PLO alignment matrix, 15-week schedule, grading table, and 3 transparently flagged syllabus inconsistencies.
-- Clearly labeled synthetic demonstration layer: 24 students (23 active + 1 withdrawn), Demo Test 1 & Test 2 (demonstrating CLO2 reassessment improvement from 4/10 to 8/10 for `002026001` Nadia Haddad), Illustrative Final Entrepreneurship Project Rubric (draft, with group vs individual contribution separation), and Week 8 pedagogical intervention log.
-
-## 5. Brand Identity
-
-ConceptLens uses a bespoke geometric vector brand identity (`/src/components/BrandLogo.tsx`, `/public/favicon.svg`, and downloadable Brand Kit in Professor Settings): deep indigo (`#1E1B4B` / `#3730A3`) primary + academic teal (`#0D9488`) accent, framing ascending connected outcome nodes inside a precision optical lens ring across all 5 variants (Main, Icon-only, Horizontal, Monochrome, Transparent).
+1. **Deterministic Outcome Engine (`src/lib/outcomeEngine.ts`)**:
+   - Exact floating-point internal math; display rounding only at presentation boundaries.
+   - Multi-CLO exercises require explicit `allocated_estimate` approval (`sum(allocated) <= maxMarks`) and never fabricate direct attainment from undifferentiated scores.
+   - Out-of-range marks are rejected (never clamped), duplicate records resolve permutation-invariantly, historical grades pin to `AssessmentVersionSnapshot`, rubric totals feed student & cohort summaries while keeping shared group scores separate from individual mastery thresholds, and `reassessmentPolicy` + opt-in formative quiz policies execute deterministically.
+2. **Defense-in-Depth Student Data Security (`server/cryptoVault.ts`, `server/sqliteDb.ts`, `server/securityMiddleware.ts`)**:
+   - Normalized **SQLite WAL** persistence with ACID transactions and **AES-256-GCM** field encryption at rest for student/guardian PII and private comments.
+   - `HttpOnly; SameSite=Lax` session cookies + Double-Submit CSRF + NAT-safe per-account brute-force lockouts + ZIP-bomb and spreadsheet formula-injection guards.
+3. **Human-in-the-Loop Gemini AI (`server/academicGemini.ts`, `server/gemini.ts`)**:
+   - Defaults to `gemini-2.5-flash` with escaped untrusted-document delimiters and Zod schema validation; every AI workflow (syllabus import, exam alignment, rubric import, exercise-bank selection, report commentary) has a complete manual counterpart when AI is disabled.

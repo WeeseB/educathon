@@ -21,7 +21,24 @@ export function normalizeEmail(email: string): string {
 
 export function canAccessAdminConsole(actor: PolicyActor | null | undefined): boolean {
   if (!actor || actor.status !== 'active') return false;
-  return actor.role === 'platform_admin' || actor.role === 'institution_admin';
+  return (
+    actor.role === 'platform_admin' ||
+    actor.role === 'institution_admin' ||
+    actor.role === 'academic_dean'
+  );
+}
+
+export function canViewInstitutionAnalytics(
+  actor: PolicyActor | null | undefined,
+  targetInstitutionId: string
+): boolean {
+  if (!actor || actor.status !== 'active' || actor.mustChangePassword) return false;
+  if (!targetInstitutionId.trim()) return false;
+  if (actor.role === 'platform_admin') return true;
+  if (actor.role === 'institution_admin' || actor.role === 'academic_dean') {
+    return actor.institutionId === targetInstitutionId;
+  }
+  return false;
 }
 
 export function canManageInstitutions(actor: PolicyActor | null | undefined): boolean {
@@ -60,10 +77,22 @@ export function canCreateStaffWithRole(
     return { allowed: true };
   }
   if (newRole === 'institution_admin') {
-    if (actor.role !== 'platform_admin' && !(actor.role === 'institution_admin' && actor.institutionId === targetInstitutionId)) {
+    if (
+      actor.role !== 'platform_admin' &&
+      !(actor.role === 'institution_admin' && actor.institutionId === targetInstitutionId)
+    ) {
       return {
         allowed: false,
         reason: 'You can only provision IT administrators within your own institution.',
+      };
+    }
+    return { allowed: true };
+  }
+  if (newRole === 'academic_dean') {
+    if (!canManageInstitutionTenant(actor, targetInstitutionId)) {
+      return {
+        allowed: false,
+        reason: 'Only an authorized IT administrator for this institution can provision academic deans or principals.',
       };
     }
     return { allowed: true };
@@ -104,10 +133,10 @@ export function canMutateTargetStaff(
     if (actor.institutionId !== target.institutionId) {
       return { allowed: false, reason: 'Cross-institution account access is forbidden.' };
     }
-    if (operation === 'delete' && target.role !== 'professor') {
+    if (operation === 'delete' && target.role !== 'professor' && target.role !== 'academic_dean') {
       return {
         allowed: false,
-        reason: 'Institution IT administrators can delete faculty accounts; contact Platform Admin to remove IT administrator seats.',
+        reason: 'Institution IT administrators can delete faculty and dean accounts; contact Platform Admin to remove IT administrator seats.',
       };
     }
     return { allowed: true };
@@ -124,16 +153,23 @@ export function validateCourseReassignment(
     return { valid: false, reason: 'You do not have IT administrative authority for this course institution.' };
   }
   if (!newProfessor) {
-    return { valid: false, reason: 'Target professor account was not found.' };
+    return { valid: false, reason: 'Target educator account was not found.' };
   }
-  if (newProfessor.role !== 'professor') {
-    return { valid: false, reason: 'Courses can only be assigned to professor accounts.' };
+  if (
+    newProfessor.role !== 'professor' &&
+    newProfessor.role !== 'academic_dean' &&
+    newProfessor.role !== 'institution_admin'
+  ) {
+    return {
+      valid: false,
+      reason: 'Courses can only be assigned to active institutional faculty, dean, or administrator accounts.',
+    };
   }
   if (newProfessor.status !== 'active') {
-    return { valid: false, reason: 'Courses cannot be assigned to a suspended professor account.' };
+    return { valid: false, reason: 'Courses cannot be assigned to a suspended educator account.' };
   }
   if (newProfessor.institutionId !== courseInstitutionId) {
-    return { valid: false, reason: 'Replacement professor must belong to the same institution as the course.' };
+    return { valid: false, reason: 'Replacement educator must belong to the same institution as the course.' };
   }
   return { valid: true };
 }

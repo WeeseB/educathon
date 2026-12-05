@@ -1,6 +1,4 @@
-import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
+import crypto from 'node:crypto';
 import type { Response as ExpressResponse } from 'express';
 import {
   aggregateClassroomAnalytics,
@@ -25,16 +23,26 @@ import type {
   SessionState,
   StudentResponse,
 } from '../src/types/domain.ts';
-
-// Session token signing key: read from process.env with cryptographically secure in-memory fallback (never written to disk)
-const SIGNING_SECRET: string =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+import type { AccountRole } from '../src/types/rbac.ts';
+import { getSessionSecret } from './cryptoVault.ts';
+import {
+  dbDeleteLiveSession,
+  dbDeleteQuestionBankItem,
+  dbReplaceSessionQuestions,
+  dbResetLiveSessionChildren,
+  dbSaveLiveIntervention,
+  dbSaveLiveParticipant,
+  dbSaveLiveResponse,
+  dbSaveLiveSession,
+  dbSaveQuestionBankItem,
+  dbScrubLiveParticipantByStudentUserId,
+  loadClassroomStateFromSqlite,
+  withTransaction,
+} from './sqliteDb.ts';
 
 export interface SignedTokenPayload {
-  role: 'student' | 'platform_admin' | 'institution_admin' | 'professor';
-  sub: string; // participantId, student userId, or staff account ID
+  role: AccountRole;
+  sub: string; // participantId, student userId, parent id, or staff account ID
   sessionId?: string;
   institutionId?: string;
   tokenVersion?: number;
@@ -42,7 +50,11 @@ export interface SignedTokenPayload {
   exp: number;
 }
 
-export function signAppToken(payload: Omit<SignedTokenPayload, 'iat' | 'exp'>, ttlSec = 43200): string {
+export function signAppToken(
+  payload: Omit<SignedTokenPayload, 'iat' | 'exp'>,
+  ttlSec = 43200
+): string {
+  const secret = getSessionSecret();
   const now = Math.floor(Date.now() / 1000);
   const full: SignedTokenPayload = {
     ...payload,
@@ -50,7 +62,7 @@ export function signAppToken(payload: Omit<SignedTokenPayload, 'iat' | 'exp'>, t
     exp: now + ttlSec,
   };
   const body = Buffer.from(JSON.stringify(full)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SIGNING_SECRET).update(body).digest('base64url');
+  const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
   return `${body}.${sig}`;
 }
 
@@ -59,7 +71,8 @@ export function verifyAppToken(token: string | undefined | null): SignedTokenPay
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [body, sig] = parts;
-  const expected = crypto.createHmac('sha256', SIGNING_SECRET).update(body).digest('base64url');
+  const secret = getSessionSecret();
+  const expected = crypto.createHmac('sha256', secret).update(body).digest('base64url');
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
@@ -145,7 +158,7 @@ export async function verifyFirebaseIdToken(
   }
 }
 
-// --- Authoritative Classroom Runtime Store ---
+// --- Authoritative Classroom Runtime Store (Synced Transactionally with SQLite WAL) ---
 
 interface SessionRuntime {
   session: ClassroomSession;
@@ -159,6 +172,26 @@ interface SessionRuntime {
 const sessionsById = new Map<string, SessionRuntime>();
 const sessionIdByCode = new Map<string, string>();
 const questionBankStore = new Map<string, DiagnosticQuestion>();
+
+function hydrateFromSqlite(): void {
+  const loaded = loadClassroomStateFromSqlite();
+  for (const item of loaded.sessions) {
+    sessionsById.set(item.session.id, {
+      session: item.session,
+      questions: item.questions,
+      participants: new Map(item.participants.map((p) => [p.id, p])),
+      responses: new Map(item.responses.map((r) => [r.id, r])),
+      interventions: item.interventions,
+      sseClients: new Set(),
+    });
+    sessionIdByCode.set(item.session.code.toUpperCase(), item.session.id);
+  }
+  for (const q of loaded.questionBank) {
+    questionBankStore.set(q.id, q);
+  }
+}
+
+hydrateFromSqlite();
 
 function generateShortCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -269,6 +302,8 @@ export function getPublicSessionState(sessionId: string): PublicSessionState | n
     subject: session.subject,
     topic: session.topic,
     educationalLevel: session.educationalLevel,
+    courseId: session.courseId ?? null,
+    requireAuthenticatedJoin: Boolean(session.requireAuthenticatedJoin),
     state: session.state,
     stateRevision: session.stateRevision,
     confidenceEnabled: session.confidenceEnabled,
@@ -315,6 +350,9 @@ export function attachSseClient(sessionId: string, res: ExpressResponse): boolea
 export function createSessionRecord(input: {
   ownerId: string;
   ownerName?: string;
+  institutionId?: string;
+  courseId?: string | null;
+  requireAuthenticatedJoin?: boolean;
   title: string;
   subject: string;
   topic: string;
@@ -331,11 +369,18 @@ export function createSessionRecord(input: {
   const code = input.forcedCode ?? generateShortCode();
   const now = new Date().toISOString();
 
+  // Strictly copy ONLY questions owned by this educator or builtin questions
   const resolvedQuestions: DiagnosticQuestion[] = [];
   for (const qId of input.questionIds ?? []) {
     const q = questionBankStore.get(qId);
-    if (q) {
-      resolvedQuestions.push({ ...q, sessionId: id });
+    if (q && (q.ownerId === input.ownerId || q.sourceType === 'builtin')) {
+      resolvedQuestions.push({
+        ...q,
+        sessionId: id,
+        ownerId: input.ownerId,
+        institutionId: input.institutionId,
+        courseId: input.courseId ?? null,
+      });
     }
   }
 
@@ -344,12 +389,17 @@ export function createSessionRecord(input: {
     code,
     ownerId: input.ownerId,
     ownerName: input.ownerName,
+    institutionId: input.institutionId,
+    courseId: input.courseId ?? null,
+    requireAuthenticatedJoin: Boolean(input.requireAuthenticatedJoin),
     title: input.title.trim(),
     subject: input.subject.trim(),
     topic: input.topic.trim(),
     educationalLevel: input.educationalLevel,
     className: (input.className ?? '').trim(),
-    learningObjectives: (input.learningObjectives ?? []).filter((o) => o.trim().length > 0).slice(0, 10),
+    learningObjectives: (input.learningObjectives ?? [])
+      .filter((o) => o.trim().length > 0)
+      .slice(0, 10),
     confidenceEnabled: input.confidenceEnabled ?? true,
     state: 'LOBBY',
     activeQuestionId: null,
@@ -364,6 +414,11 @@ export function createSessionRecord(input: {
     createdAt: now,
     updatedAt: now,
   };
+
+  withTransaction(() => {
+    dbSaveLiveSession(session);
+    dbReplaceSessionQuestions(id, resolvedQuestions);
+  });
 
   sessionsById.set(id, {
     session,
@@ -397,6 +452,60 @@ export function listTeacherSessions(ownerId: string): Array<
   return result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+export function getLinkedLiveSessionsForCourse(
+  courseId: string,
+  linkedIds: string[]
+): Array<{
+  id: string;
+  code: string;
+  title: string;
+  subject: string;
+  topic: string;
+  state: SessionState;
+  requireAuthenticatedJoin: boolean;
+  participantCount: number;
+  responseCount: number;
+  questionCount: number;
+  createdAt: string;
+  updatedAt: string;
+}> {
+  const wanted = new Set(linkedIds || []);
+  const out: Array<{
+    id: string;
+    code: string;
+    title: string;
+    subject: string;
+    topic: string;
+    state: SessionState;
+    requireAuthenticatedJoin: boolean;
+    participantCount: number;
+    responseCount: number;
+    questionCount: number;
+    createdAt: string;
+    updatedAt: string;
+  }> = [];
+
+  for (const rt of sessionsById.values()) {
+    if (wanted.has(rt.session.id) || rt.session.courseId === courseId) {
+      out.push({
+        id: rt.session.id,
+        code: rt.session.code,
+        title: rt.session.title,
+        subject: rt.session.subject,
+        topic: rt.session.topic,
+        state: rt.session.state,
+        requireAuthenticatedJoin: Boolean(rt.session.requireAuthenticatedJoin),
+        participantCount: rt.participants.size,
+        responseCount: rt.responses.size,
+        questionCount: rt.questions.length,
+        createdAt: rt.session.createdAt,
+        updatedAt: rt.session.updatedAt,
+      });
+    }
+  }
+  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
 export function getTeacherSessionDetail(
   sessionId: string,
   ownerId: string
@@ -421,7 +530,9 @@ export function getTeacherSessionDetail(
   };
 }
 
-export function findSessionByCode(code: string): { sessionId: string; publicState: PublicSessionState } | null {
+export function findSessionByCode(
+  code: string
+): { sessionId: string; publicState: PublicSessionState } | null {
   const clean = code.trim().toUpperCase();
   const sessionId = sessionIdByCode.get(clean);
   if (!sessionId) return null;
@@ -434,16 +545,24 @@ export function joinSessionParticipant(input: {
   code: string;
   displayName?: string;
   existingParticipantId?: string;
+  rejoinToken?: string | null;
+  authenticatedStudent?: {
+    userId: string;
+    firstName: string;
+    lastName: string;
+    institutionId: string;
+  } | null;
 }):
   | {
       ok: true;
       sessionId: string;
       participant: ClassroomParticipant;
       studentToken: string;
+      rejoinToken: string;
       publicState: PublicSessionState;
       submittedQuestionKeys: string[];
     }
-  | { ok: false; status: number; error: string } {
+  | { ok: false; status: number; code?: string; error: string } {
   const cleanCode = input.code.trim().toUpperCase();
   const sessionId = sessionIdByCode.get(cleanCode);
   if (!sessionId) {
@@ -465,30 +584,106 @@ export function joinSessionParticipant(input: {
     };
   }
 
+  // Enforce authenticated student session when required by the teacher
+  if (rt.session.requireAuthenticatedJoin) {
+    if (!input.authenticatedStudent) {
+      return {
+        ok: false,
+        status: 401,
+        code: 'STUDENT_AUTH_REQUIRED',
+        error: 'This classroom requires signing in with your Student Portal account before joining.',
+      };
+    }
+    if (
+      rt.session.institutionId &&
+      input.authenticatedStudent.institutionId !== rt.session.institutionId
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Your student account belongs to a different institution than this classroom.',
+      };
+    }
+  }
+
   const now = new Date().toISOString();
 
-  // Rejoin existing participant cleanly without creating a duplicate on browser refresh
-  if (input.existingParticipantId && rt.participants.has(input.existingParticipantId)) {
-    const existing = rt.participants.get(input.existingParticipantId)!;
-    existing.lastSeenAt = now;
-    const studentToken = signAppToken({ role: 'student', sub: existing.id, sessionId });
-    const submittedQuestionKeys = Array.from(rt.responses.values())
-      .filter((r) => r.participantId === existing.id)
-      .map((r) => `${r.questionId}_v${r.questionVersion}_${r.attemptId}`);
+  // Secure participant rejoin: strictly require a valid signed rejoinToken matching existingParticipantId & sessionId
+  if (input.existingParticipantId) {
+    if (!input.rejoinToken) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Valid signed rejoinToken is required to resume an existing classroom participant.',
+      };
+    }
+    const verifiedRejoin = verifyAppToken(input.rejoinToken);
+    if (
+      !verifiedRejoin ||
+      verifiedRejoin.role !== 'student' ||
+      verifiedRejoin.sessionId !== sessionId ||
+      verifiedRejoin.sub !== input.existingParticipantId
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Invalid or expired rejoinToken for this classroom participant.',
+      };
+    }
 
-    return {
-      ok: true,
-      sessionId,
-      participant: existing,
-      studentToken,
-      publicState: getPublicSessionState(sessionId)!,
-      submittedQuestionKeys,
-    };
+    if (rt.participants.has(input.existingParticipantId)) {
+      const existing = rt.participants.get(input.existingParticipantId)!;
+      existing.lastSeenAt = now;
+      dbSaveLiveParticipant(existing);
+      const studentToken = signAppToken({ role: 'student', sub: existing.id, sessionId });
+      const submittedQuestionKeys = Array.from(rt.responses.values())
+        .filter((r) => r.participantId === existing.id)
+        .map((r) => `${r.questionId}_v${r.questionVersion}_${r.attemptId}`);
+
+      return {
+        ok: true,
+        sessionId,
+        participant: { ...existing, rejoinSecretHash: undefined },
+        studentToken,
+        rejoinToken: studentToken,
+        publicState: getPublicSessionState(sessionId)!,
+        submittedQuestionKeys,
+      };
+    }
+  }
+
+  // If authenticated student already has a participant in this session, resume it cleanly without duplication
+  if (input.authenticatedStudent) {
+    const existingByStudent = Array.from(rt.participants.values()).find(
+      (p) => p.studentUserId === input.authenticatedStudent!.userId
+    );
+    if (existingByStudent) {
+      existingByStudent.lastSeenAt = now;
+      dbSaveLiveParticipant(existingByStudent);
+      const studentToken = signAppToken({ role: 'student', sub: existingByStudent.id, sessionId });
+      const submittedQuestionKeys = Array.from(rt.responses.values())
+        .filter((r) => r.participantId === existingByStudent.id)
+        .map((r) => `${r.questionId}_v${r.questionVersion}_${r.attemptId}`);
+      return {
+        ok: true,
+        sessionId,
+        participant: { ...existingByStudent, rejoinSecretHash: undefined },
+        studentToken,
+        rejoinToken: studentToken,
+        publicState: getPublicSessionState(sessionId)!,
+        submittedQuestionKeys,
+      };
+    }
   }
 
   // Generate friendly alias if empty, and disambiguate duplicate display names gracefully
   const aliases = ['Explorer', 'Learner', 'Thinker', 'Navigator', 'Curiosity', 'Scholar', 'Seeker'];
   let baseName = (input.displayName ?? '').trim().slice(0, 40);
+  if (!baseName && input.authenticatedStudent) {
+    baseName = `${input.authenticatedStudent.firstName} ${input.authenticatedStudent.lastName}`
+      .trim()
+      .slice(0, 40);
+  }
   if (!baseName) {
     baseName = `${aliases[rt.participants.size % aliases.length]} ${rt.participants.size + 1}`;
   }
@@ -502,23 +697,30 @@ export function joinSessionParticipant(input: {
     uniqueName = `${baseName} (${suffix++})`;
   }
 
+  const participantId = `stu-${crypto.randomBytes(6).toString('hex')}`;
+  const studentToken = signAppToken({ role: 'student', sub: participantId, sessionId });
+  const rejoinSecretHash = crypto.createHash('sha256').update(studentToken).digest('hex');
+
   const participant: ClassroomParticipant = {
-    id: `stu-${crypto.randomBytes(6).toString('hex')}`,
+    id: participantId,
     sessionId,
     displayName: uniqueName,
+    ...(input.authenticatedStudent ? { studentUserId: input.authenticatedStudent.userId } : {}),
+    rejoinSecretHash,
     joinedAt: now,
     lastSeenAt: now,
     isSynthetic: false,
   };
   rt.participants.set(participant.id, participant);
+  dbSaveLiveParticipant(participant);
   broadcastSessionUpdate(sessionId);
 
-  const studentToken = signAppToken({ role: 'student', sub: participant.id, sessionId });
   return {
     ok: true,
     sessionId,
-    participant,
+    participant: { ...participant, rejoinSecretHash: undefined },
     studentToken,
+    rejoinToken: studentToken,
     publicState: getPublicSessionState(sessionId)!,
     submittedQuestionKeys: [],
   };
@@ -529,7 +731,9 @@ export function transitionTeacherSession(input: {
   ownerId: string;
   targetState: SessionState;
   questionId?: string;
-}): { ok: true; session: ClassroomSession; publicState: PublicSessionState } | { ok: false; status: number; error: string } {
+}):
+  | { ok: true; session: ClassroomSession; publicState: PublicSessionState }
+  | { ok: false; status: number; error: string } {
   const rt = sessionsById.get(input.sessionId);
   if (!rt) return { ok: false, status: 404, error: 'Session not found.' };
   if (rt.session.ownerId !== input.ownerId) {
@@ -564,6 +768,7 @@ export function transitionTeacherSession(input: {
   }
 
   rt.session = result.nextSession;
+  dbSaveLiveSession(rt.session);
   broadcastSessionUpdate(input.sessionId);
 
   return {
@@ -666,17 +871,24 @@ export function submitStudentResponse(input: {
     isCorrect: option.isCorrect,
     confidence: rt.session.confidenceEnabled ? (input.confidence ?? null) : null,
     submittedAt: now,
-    durationMs: typeof input.durationMs === 'number' && input.durationMs >= 0 ? Math.min(input.durationMs, 3600000) : null,
+    durationMs:
+      typeof input.durationMs === 'number' && input.durationMs >= 0
+        ? Math.min(input.durationMs, 3600000)
+        : null,
     misconceptionId: option.isCorrect ? null : normalizeMisconceptionId(option.misconceptionId),
     diagnosticStatus: option.diagnosticStatus,
     isVerification: Boolean(question.isVerification),
     interventionId: question.interventionId ?? null,
   };
 
+  withTransaction(() => {
+    dbSaveLiveParticipant(participant);
+    dbSaveLiveResponse(record);
+  });
+
   rt.responses.set(deterministicId, record);
   broadcastSessionUpdate(input.sessionId);
 
-  // Never leak isCorrect or misconceptionId in the submission receipt before the teacher releases results!
   return {
     ok: true,
     responseReceipt: {
@@ -694,7 +906,9 @@ export function addOrUpdateSessionQuestion(input: {
   sessionId: string;
   ownerId: string;
   question: DiagnosticQuestion;
-}): { ok: true; question: DiagnosticQuestion; questions: DiagnosticQuestion[] } | { ok: false; status: number; error: string } {
+}):
+  | { ok: true; question: DiagnosticQuestion; questions: DiagnosticQuestion[] }
+  | { ok: false; status: number; error: string } {
   const rt = sessionsById.get(input.sessionId);
   if (!rt) return { ok: false, status: 404, error: 'Session not found.' };
   if (rt.session.ownerId !== input.ownerId) {
@@ -709,7 +923,6 @@ export function addOrUpdateSessionQuestion(input: {
     const hasHistoricalResponses = Array.from(rt.responses.values()).some(
       (r) => r.questionId === prev.id && r.questionVersion === prev.version
     );
-    // Preserve historical analytics integrity: editing a previously answered question creates a new version!
     const nextVersion = hasHistoricalResponses ? prev.version + 1 : prev.version;
     const updated: DiagnosticQuestion = {
       ...input.question,
@@ -720,6 +933,10 @@ export function addOrUpdateSessionQuestion(input: {
     };
     rt.questions[existingIdx] = updated;
     rt.session.updatedAt = now;
+    withTransaction(() => {
+      dbSaveLiveSession(rt.session);
+      dbReplaceSessionQuestions(input.sessionId, rt.questions);
+    });
     return { ok: true, question: updated, questions: rt.questions };
   }
 
@@ -733,6 +950,10 @@ export function addOrUpdateSessionQuestion(input: {
   rt.questions.push(created);
   rt.session.questionIds = rt.questions.map((q) => q.id);
   rt.session.updatedAt = now;
+  withTransaction(() => {
+    dbSaveLiveSession(rt.session);
+    dbReplaceSessionQuestions(input.sessionId, rt.questions);
+  });
   broadcastSessionUpdate(input.sessionId);
   return { ok: true, question: created, questions: rt.questions };
 }
@@ -767,6 +988,10 @@ export function reorderOrDeleteSessionQuestion(input: {
 
   rt.session.questionIds = rt.questions.map((q) => q.id);
   rt.session.updatedAt = new Date().toISOString();
+  withTransaction(() => {
+    dbSaveLiveSession(rt.session);
+    dbReplaceSessionQuestions(input.sessionId, rt.questions);
+  });
   broadcastSessionUpdate(input.sessionId);
   return { ok: true, questions: rt.questions };
 }
@@ -779,7 +1004,9 @@ export function registerInterventionRecord(input: {
   learningObjective: string;
   teachingNote: string;
   verificationQuestion: DiagnosticQuestion;
-}): { ok: true; intervention: InterventionRecord; question: DiagnosticQuestion } | { ok: false; status: number; error: string } {
+}):
+  | { ok: true; intervention: InterventionRecord; question: DiagnosticQuestion }
+  | { ok: false; status: number; error: string } {
   const rt = sessionsById.get(input.sessionId);
   if (!rt) return { ok: false, status: 404, error: 'Session not found.' };
   if (rt.session.ownerId !== input.ownerId) {
@@ -824,8 +1051,14 @@ export function registerInterventionRecord(input: {
   };
   rt.interventions.push(intervention);
   rt.session.updatedAt = now;
-  broadcastSessionUpdate(input.sessionId);
 
+  withTransaction(() => {
+    dbSaveLiveSession(rt.session);
+    dbReplaceSessionQuestions(input.sessionId, rt.questions);
+    dbSaveLiveIntervention(intervention);
+  });
+
+  broadcastSessionUpdate(input.sessionId);
   return { ok: true, intervention, question: verifyQ };
 }
 
@@ -840,7 +1073,10 @@ export function getTeacherAnalytics(
     sessionId,
     datasetSource: 'live',
     questions: rt.questions,
-    participants: Array.from(rt.participants.values()),
+    participants: Array.from(rt.participants.values()).map((p) => ({
+      ...p,
+      rejoinSecretHash: undefined,
+    })),
     responses: Array.from(rt.responses.values()),
     interventions: rt.interventions,
   });
@@ -858,6 +1094,7 @@ export function resetOrDeleteSession(input: {
   }
 
   if (input.action === 'delete') {
+    dbDeleteLiveSession(input.sessionId);
     sessionIdByCode.delete(rt.session.code.toUpperCase());
     for (const res of rt.sseClients) {
       try {
@@ -870,7 +1107,6 @@ export function resetOrDeleteSession(input: {
     return { ok: true };
   }
 
-  // Reset demo session cleanly without affecting any unrelated sessions
   const now = new Date().toISOString();
   rt.participants.clear();
   rt.responses.clear();
@@ -887,27 +1123,122 @@ export function resetOrDeleteSession(input: {
     resultsReleased: false,
     updatedAt: now,
   };
+  dbResetLiveSessionChildren(rt.session);
   broadcastSessionUpdate(input.sessionId);
   return { ok: true };
 }
 
 export function listQuestionBank(ownerId?: string): DiagnosticQuestion[] {
   const all = Array.from(questionBankStore.values());
-  return all.filter((q) => q.sourceType === 'builtin' || (ownerId && q.ownerId === ownerId));
+  return all.filter((q) => q.sourceType === 'builtin' || (Boolean(ownerId) && q.ownerId === ownerId));
 }
 
-export function saveToQuestionBank(ownerId: string, question: DiagnosticQuestion): DiagnosticQuestion {
+export function saveToQuestionBank(
+  ownerId: string,
+  question: DiagnosticQuestion,
+  institutionId?: string
+):
+  | { ok: true; question: DiagnosticQuestion }
+  | { ok: false; status: number; error: string } {
   const now = new Date().toISOString();
+  let resolvedId = question.id || `q-bank-${crypto.randomBytes(5).toString('hex')}`;
+  const existing = questionBankStore.get(resolvedId);
+
+  if (existing) {
+    if (existing.sourceType === 'builtin') {
+      // Never overwrite builtin items; create a teacher-owned copy
+      resolvedId = `q-bank-${crypto.randomBytes(5).toString('hex')}`;
+    } else if (existing.ownerId !== ownerId) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Forbidden: You cannot overwrite another educator’s question bank item.',
+      };
+    }
+  }
+
   const saved: DiagnosticQuestion = {
     ...question,
-    id: question.id || `q-bank-${crypto.randomBytes(5).toString('hex')}`,
+    id: resolvedId,
     ownerId,
+    institutionId: institutionId ?? existing?.institutionId ?? question.institutionId,
     sourceType: question.sourceType === 'builtin' ? 'teacher' : question.sourceType,
     updatedAt: now,
-    createdAt: question.createdAt || now,
+    createdAt: existing?.createdAt || question.createdAt || now,
   };
   questionBankStore.set(saved.id, saved);
-  return saved;
+  dbSaveQuestionBankItem(saved);
+  return { ok: true, question: saved };
+}
+
+export function deleteFromQuestionBank(
+  ownerId: string,
+  questionId: string
+): { ok: true } | { ok: false; status: number; error: string } {
+  const existing = questionBankStore.get(questionId);
+  if (!existing) {
+    return { ok: false, status: 404, error: 'Question not found in bank.' };
+  }
+  if (existing.sourceType === 'builtin' || existing.ownerId !== ownerId) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Forbidden: You can only delete your own question bank items.',
+    };
+  }
+  questionBankStore.delete(questionId);
+  dbDeleteQuestionBankItem(questionId);
+  return { ok: true };
+}
+
+export function setSessionCourseBinding(
+  sessionId: string,
+  ownerId: string,
+  courseId: string,
+  institutionId?: string
+): boolean {
+  const rt = sessionsById.get(sessionId);
+  if (!rt || rt.session.ownerId !== ownerId) return false;
+  rt.session = {
+    ...rt.session,
+    courseId,
+    ...(institutionId ? { institutionId } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  dbSaveLiveSession(rt.session);
+  broadcastSessionUpdate(sessionId);
+  return true;
+}
+
+export function reassignCourseLiveSessions(
+  courseId: string,
+  linkedIds: string[],
+  newOwnerId: string,
+  newOwnerName: string
+): number {
+  const wanted = new Set(linkedIds || []);
+  let transferred = 0;
+  const now = new Date().toISOString();
+
+  withTransaction(() => {
+    for (const rt of sessionsById.values()) {
+      if (wanted.has(rt.session.id) || rt.session.courseId === courseId) {
+        rt.session = {
+          ...rt.session,
+          ownerId: newOwnerId,
+          ownerName: newOwnerName,
+          courseId: rt.session.courseId ?? courseId,
+          updatedAt: now,
+        };
+        rt.questions = rt.questions.map((q) => ({ ...q, ownerId: newOwnerId }));
+        dbSaveLiveSession(rt.session);
+        dbReplaceSessionQuestions(rt.session.id, rt.questions);
+        transferred += 1;
+      }
+    }
+  });
+
+  return transferred;
 }
 
 export function reassignTeacherSessions(
@@ -916,26 +1247,46 @@ export function reassignTeacherSessions(
   newOwnerName: string
 ): number {
   let transferred = 0;
-  for (const rt of sessionsById.values()) {
-    if (rt.session.ownerId === oldOwnerId) {
-      rt.session = {
-        ...rt.session,
-        ownerId: newOwnerId,
-        ownerName: newOwnerName,
-        updatedAt: new Date().toISOString(),
-      };
-      rt.questions = rt.questions.map((q) =>
-        q.ownerId === oldOwnerId ? { ...q, ownerId: newOwnerId } : q
-      );
-      transferred += 1;
+  const now = new Date().toISOString();
+
+  withTransaction(() => {
+    for (const rt of sessionsById.values()) {
+      if (rt.session.ownerId === oldOwnerId) {
+        rt.session = {
+          ...rt.session,
+          ownerId: newOwnerId,
+          ownerName: newOwnerName,
+          updatedAt: now,
+        };
+        rt.questions = rt.questions.map((q) =>
+          q.ownerId === oldOwnerId ? { ...q, ownerId: newOwnerId } : q
+        );
+        dbSaveLiveSession(rt.session);
+        dbReplaceSessionQuestions(rt.session.id, rt.questions);
+        transferred += 1;
+      }
     }
-  }
-  for (const [id, q] of questionBankStore.entries()) {
-    if (q.ownerId === oldOwnerId) {
-      questionBankStore.set(id, { ...q, ownerId: newOwnerId });
+    for (const [id, q] of questionBankStore.entries()) {
+      if (q.ownerId === oldOwnerId) {
+        const updated = { ...q, ownerId: newOwnerId, updatedAt: now };
+        questionBankStore.set(id, updated);
+        dbSaveQuestionBankItem(updated);
+      }
     }
-  }
+  });
+
   return transferred;
+}
+
+export function scrubStudentFromLiveClassrooms(studentUserId: string): void {
+  for (const rt of sessionsById.values()) {
+    for (const p of rt.participants.values()) {
+      if (p.studentUserId === studentUserId) {
+        p.displayName = 'Redacted Student';
+      }
+    }
+  }
+  dbScrubLiveParticipantByStudentUserId(studentUserId);
 }
 
 export function getPublicPresentationAnalytics(sessionId: string): {
@@ -959,7 +1310,20 @@ export function getPublicPresentationAnalytics(sessionId: string): {
   if (!rt) return null;
   const publicState = getPublicSessionState(sessionId)!;
 
-  // Strictly aggregate-only projection data: ZERO student names or individual analytics
+  // Strictly gate misconception summaries until results are released or session is in RESULTS / COMPLETED!
+  const canExposeResults =
+    rt.session.resultsReleased === true ||
+    rt.session.state === 'RESULTS' ||
+    rt.session.state === 'COMPLETED';
+
+  if (!canExposeResults) {
+    return {
+      publicState,
+      aggregateMisconceptions: [],
+      interventionSummaries: [],
+    };
+  }
+
   const report = aggregateClassroomAnalytics({
     sessionId,
     datasetSource: 'live',

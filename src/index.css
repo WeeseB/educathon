@@ -65,12 +65,63 @@
   .no-print {
     display: none !important;
   }
-  body {
+
+  html,
+  html.dark,
+  body,
+  html.dark body,
+  #root {
     background: #ffffff !important;
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    color-scheme: light !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* Force crisp dark-on-white surfaces & typography even if user triggers print from Dark Mode */
+  html.dark div,
+  html.dark section,
+  html.dark article,
+  html.dark main,
+  html.dark header,
+  html.dark footer,
+  html.dark table,
+  html.dark thead,
+  html.dark tbody,
+  html.dark tr,
+  html.dark th,
+  html.dark td {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+  }
+
+  html.dark h1,
+  html.dark h2,
+  html.dark h3,
+  html.dark h4,
+  html.dark h5,
+  html.dark p,
+  html.dark span,
+  html.dark strong,
+  html.dark li,
+  html.dark dt,
+  html.dark dd,
+  html.dark label {
     color: #0f172a !important;
   }
+
+  svg text,
+  html.dark svg text,
+  .recharts-text,
+  .recharts-cartesian-axis-tick-value {
+    fill: #0f172a !important;
+  }
+
   .print-break-inside-avoid {
     break-inside: avoid;
+    page-break-inside: avoid;
   }
 }
-

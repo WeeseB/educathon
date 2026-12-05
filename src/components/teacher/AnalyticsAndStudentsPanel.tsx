@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -53,6 +53,13 @@ export const AnalyticsAndStudentsPanel: React.FC<AnalyticsAndStudentsPanelProps>
   const [aiError, setAiError] = useState<string | null>(null);
   const [expandedProvenance, setExpandedProvenance] = useState<Record<string, boolean>>({});
   const [studentSearch, setStudentSearch] = useState('');
+
+  useEffect(() => {
+    setAiInsight(null);
+    setAiError(null);
+    setExpandedProvenance({});
+    setStudentSearch('');
+  }, [session.id]);
 
   const activeStudent = useMemo(() => {
     if (!report || report.studentAnalytics.length === 0) return null;

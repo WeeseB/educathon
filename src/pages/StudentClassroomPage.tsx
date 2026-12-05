@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   CheckCircle2,
   Clock,
-  Compass,
   Loader2,
+  LogOut,
   RefreshCw,
   Send,
 } from 'lucide-react';
@@ -21,6 +21,7 @@ interface StoredStudentSession {
   participantId: string;
   displayName: string;
   studentToken: string;
+  rejoinToken?: string;
   submittedQuestionKeys: string[];
 }
 
@@ -38,25 +39,38 @@ export const StudentClassroomPage: React.FC = () => {
   const routeState = (location.state || {}) as {
     participant?: ClassroomParticipant;
     studentToken?: string;
+    rejoinToken?: string;
     initialPublicState?: PublicSessionState;
     submittedQuestionKeys?: string[];
   };
 
   const [studentSession, setStudentSession] = useState<StoredStudentSession | null>(() => {
     if (sessionId && routeState.participant && routeState.studentToken) {
-      return {
+      const initial: StoredStudentSession = {
         sessionId,
         code: routeState.initialPublicState?.code ?? '',
         participantId: routeState.participant.id,
         displayName: routeState.participant.displayName,
         studentToken: routeState.studentToken,
+        rejoinToken: routeState.rejoinToken,
         submittedQuestionKeys: routeState.submittedQuestionKeys ?? [],
       };
+      try {
+        sessionStorage.setItem(`conceptlens_student_${sessionId}`, JSON.stringify(initial));
+      } catch {
+        // ignore storage quota errors
+      }
+      return initial;
     }
     if (!sessionId) return null;
     try {
-      const raw = localStorage.getItem(`conceptlens_student_${sessionId}`);
-      return raw ? (JSON.parse(raw) as StoredStudentSession) : null;
+      const storageKey = `conceptlens_student_${sessionId}`;
+      const raw = sessionStorage.getItem(storageKey) || localStorage.getItem(storageKey);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as StoredStudentSession;
+      sessionStorage.setItem(storageKey, raw);
+      localStorage.removeItem(storageKey);
+      return parsed;
     } catch {
       return null;
     }
@@ -111,9 +125,10 @@ export const StudentClassroomPage: React.FC = () => {
     const es = new EventSource(`/api/sessions/${encodeURIComponent(sessionId)}/stream`);
     es.onmessage = (evt) => {
       try {
-        const parsed = JSON.parse(evt.data) as { type: string; state?: PublicSessionState };
-        if (parsed.type === 'state_update' && parsed.state) {
-          setPublicState(parsed.state);
+        const parsed = JSON.parse(evt.data);
+        const nextState = parsed?.state ?? parsed;
+        if (nextState && nextState.sessionId) {
+          setPublicState(nextState as PublicSessionState);
           setLoading(false);
           setConnectionWarning(null);
         }
@@ -199,7 +214,7 @@ export const StudentClassroomPage: React.FC = () => {
             ...studentSession,
             submittedQuestionKeys: Array.from(next),
           };
-          localStorage.setItem(`conceptlens_student_${sessionId}`, JSON.stringify(updated));
+          sessionStorage.setItem(`conceptlens_student_${sessionId}`, JSON.stringify(updated));
           setStudentSession(updated);
         } catch {
           // ignore
@@ -230,7 +245,7 @@ export const StudentClassroomPage: React.FC = () => {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
-      {/* Compact Mobile-First Header (well under 15% mobile height) */}
+      {/* Compact Mobile-First Header */}
       <header className="sticky top-0 z-20 bg-white dark:bg-[#0F172A] border-b border-slate-200 dark:border-slate-800 px-4 py-3">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
@@ -241,13 +256,22 @@ export const StudentClassroomPage: React.FC = () => {
               {publicState.subject} · {publicState.topic}
             </p>
           </div>
-          <div className="text-right shrink-0">
-            <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
-              {studentSession.displayName}
-            </p>
-            <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-              {publicState.code}
-            </p>
+          <div className="text-right shrink-0 flex items-center gap-3">
+            <div>
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                {studentSession.displayName}
+              </p>
+              <p className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                {publicState.code}
+              </p>
+            </div>
+            <Link
+              to="/join"
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100"
+            >
+              <LogOut className="w-3 h-3" aria-hidden="true" />
+              Leave Session
+            </Link>
           </div>
         </div>
       </header>
@@ -280,8 +304,11 @@ export const StudentClassroomPage: React.FC = () => {
               You&apos;re in the classroom
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-6">
-              Joined as <strong className="text-slate-900 dark:text-white">{studentSession.displayName}</strong> ·{' '}
-              <span className="tabular-nums">{publicState.participantCount}</span> participant
+              Joined as{' '}
+              <strong className="text-slate-900 dark:text-white">
+                {studentSession.displayName}
+              </strong>{' '}
+              · <span className="tabular-nums">{publicState.participantCount}</span> participant
               {publicState.participantCount === 1 ? '' : 's'} connected.
             </p>
 
@@ -298,7 +325,7 @@ export const StudentClassroomPage: React.FC = () => {
 
             <div className="inline-flex items-center justify-center gap-2 text-sm text-indigo-700 dark:text-indigo-400 font-medium">
               <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Waiting for your teacher to start the next question...</span>
+              <span>Waiting for your educator to start the next question...</span>
             </div>
           </div>
         )}
@@ -345,7 +372,7 @@ export const StudentClassroomPage: React.FC = () => {
                     Response recorded
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400 max-w-sm mx-auto">
-                    Thank you! Your teacher will review the class responses and share the
+                    Thank you! Your educator will review the class responses and share the
                     explanation once everyone has finished.
                   </p>
                 </div>
@@ -447,7 +474,7 @@ export const StudentClassroomPage: React.FC = () => {
               Submissions closed
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 mb-4">
-              Your teacher is reviewing the class responses and will release the explanation
+              Your educator is reviewing the class responses and will release the explanation
               shortly.
             </p>
             <p className="text-xs font-mono text-slate-500 tabular-nums">
@@ -544,21 +571,20 @@ export const StudentClassroomPage: React.FC = () => {
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-6">
               Thank you for participating in <strong>{publicState.title}</strong>. Every response
-              helps your teacher tailor upcoming lessons to how the class thinks.
+              helps your educator tailor upcoming lessons to how the class thinks.
             </p>
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
               <Link
-                to="/careers"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                to="/student"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-indigo-700 hover:bg-indigo-800 dark:bg-indigo-600 dark:hover:bg-indigo-500 rounded-lg transition-colors"
               >
-                <Compass className="w-4 h-4" aria-hidden="true" />
-                Explore Your Future (Optional)
+                Return to Student Portal
               </Link>
               <Link
-                to="/"
+                to="/join"
                 className="w-full sm:w-auto inline-flex items-center justify-center px-5 py-3 text-sm font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors"
               >
-                Back to Home
+                Join Another Session
               </Link>
             </div>
           </div>

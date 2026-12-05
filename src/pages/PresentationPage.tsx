@@ -80,10 +80,14 @@ export const PresentationPage: React.FC = () => {
         <h1 className="text-2xl font-display font-bold mb-3">Presentation unavailable</h1>
         <p className="text-slate-400 mb-6">{error}</p>
         <Link
-          to="/teacher"
+          to={
+            sessionId
+              ? `/live-studio?session=${encodeURIComponent(sessionId)}&tab=live`
+              : '/live-studio'
+          }
           className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-sm font-semibold"
         >
-          Return to Teacher Dashboard
+          Return to Live Quiz Studio
         </Link>
       </div>
     );
@@ -99,6 +103,9 @@ export const PresentationPage: React.FC = () => {
 
   const { publicState, aggregateMisconceptions, interventionSummaries } = data;
   const joinUrl = `${window.location.origin}/join/${publicState.code}`;
+  const controlsUrl = `/live-studio?session=${encodeURIComponent(publicState.sessionId)}${
+    publicState.courseId ? `&courseId=${encodeURIComponent(publicState.courseId)}` : ''
+  }&tab=live`;
   const letters = ['A', 'B', 'C', 'D', 'E', 'F'];
 
   return (
@@ -139,7 +146,7 @@ export const PresentationPage: React.FC = () => {
             {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
           </button>
           <Link
-            to={`/teacher?session=${encodeURIComponent(publicState.sessionId)}&tab=live`}
+            to={controlsUrl}
             className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-white whitespace-nowrap"
           >
             <ArrowLeft className="w-4 h-4" aria-hidden="true" />
@@ -154,7 +161,9 @@ export const PresentationPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
             <div className="lg:col-span-7 space-y-6">
               <p className="text-lg font-medium text-teal-400">
-                Join from any smartphone — no account required
+                {publicState.requireAuthenticatedJoin
+                  ? 'Join from any smartphone — verified Student Portal sign-in required'
+                  : 'Join from any smartphone — no account required'}
               </p>
               <h2 className="text-5xl font-display font-extrabold tracking-tight text-white leading-tight">
                 Scan the QR code or enter code{' '}

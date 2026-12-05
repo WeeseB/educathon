@@ -1,0 +1,38 @@
+name: ConceptLens CI & Security Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Unit, Academic Verification, Security & Production Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.x'
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: TypeScript static verification
+        run: npm run lint
+
+      - name: Firestore rules security lint
+        run: npm run lint:rules
+
+      - name: Deterministic engine & RBAC unit tests
+        run: npm test
+
+      - name: Academic math, store & multi-tenant cybersecurity suite
+        run: npm run test:verification
+
+      - name: Production client & server bundle build
+        run: npm run build

@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   BarChart3,
   BookOpen,
   FilePlus2,
   FolderKanban,
   Globe,
   LayoutDashboard,
-  LogIn,
   LogOut,
   Menu,
   Moon,
@@ -37,6 +37,7 @@ import {
   persistSessionToFirestore,
   saveQuestionToBankFirestore,
 } from '../lib/firestoreSync';
+import type { AcademicLevel, CourseRecord } from '../types/academic';
 import type {
   ClassMisconceptionSummary,
   ClassroomAnalyticsReport,
@@ -59,7 +60,11 @@ type DashboardTab =
   | 'interventions'
   | 'settings';
 
-const NAV_ITEMS: Array<{ id: DashboardTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
+const NAV_ITEMS: Array<{
+  id: DashboardTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'sessions', label: 'Classroom Sessions', icon: FolderKanban },
   { id: 'live', label: 'Live Classroom', icon: Radio },
@@ -80,6 +85,20 @@ const EDUCATIONAL_LEVELS: EducationalLevel[] = [
   'Other',
 ];
 
+function mapCourseLevelToEducationalLevel(level: AcademicLevel | undefined): EducationalLevel {
+  if (!level) return 'University';
+  if (level === 'Undergraduate' || level === 'Graduate') return 'University';
+  if (
+    level === 'Primary school' ||
+    level === 'Middle school' ||
+    level === 'Secondary school' ||
+    level === 'Vocational training'
+  ) {
+    return level;
+  }
+  return 'Other';
+}
+
 export const TeacherDashboardPage: React.FC = () => {
   const {
     user,
@@ -97,17 +116,25 @@ export const TeacherDashboardPage: React.FC = () => {
   } = useApp();
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = (searchParams.get('tab') as DashboardTab) || 'overview';
+  const courseIdParam = searchParams.get('courseId') || '';
+  const sessionParam = searchParams.get('session');
+  const tabParam = searchParams.get('tab') as DashboardTab | null;
+
   const [activeTab, setActiveTab] = useState<DashboardTab>(
-    NAV_ITEMS.some((n) => n.id === initialTab) ? initialTab : 'overview'
+    tabParam && NAV_ITEMS.some((n) => n.id === tabParam)
+      ? tabParam
+      : courseIdParam && !sessionParam
+        ? 'sessions'
+        : 'overview'
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Linked course metadata when launched from `/professor` with `?courseId=...`
+  const [linkedCourse, setLinkedCourse] = useState<CourseRecord | null>(null);
+
   // Core data
   const [sessions, setSessions] = useState<ClassroomSession[]>([]);
-  const [activeSessionId, setActiveSessionId] = useState<string | null>(
-    searchParams.get('session')
-  );
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(sessionParam);
   const [sessionQuestions, setSessionQuestions] = useState<DiagnosticQuestion[]>([]);
   const [participants, setParticipants] = useState<ClassroomParticipant[]>([]);
   const [publicState, setPublicState] = useState<PublicSessionState | null>(null);
@@ -117,26 +144,85 @@ export const TeacherDashboardPage: React.FC = () => {
   const [preselectedMisconception, setPreselectedMisconception] =
     useState<ClassMisconceptionSummary | null>(null);
 
-  // UI status
+  // UI status & Reset/Delete confirmations
   const [loading, setLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [confirmSessionAction, setConfirmSessionAction] = useState<{
+    sessionId: string;
+    resetOnly: boolean;
+  } | null>(null);
 
-  // Create Session Form
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  // Create Session Form (NO hardcoded question IDs)
+  const [showCreateForm, setShowCreateForm] = useState(Boolean(courseIdParam && !sessionParam));
   const [newTitle, setNewTitle] = useState('');
   const [newSubject, setNewSubject] = useState('Mathematics');
-  const [newTopic, setNewTopic] = useState('Order of Operations');
-  const [newLevel, setNewLevel] = useState<EducationalLevel>('Middle school');
+  const [newTopic, setNewTopic] = useState('');
+  const [newLevel, setNewLevel] = useState<EducationalLevel>(
+    staffIdentity?.institutionType === 'school' ? 'Secondary school' : 'University'
+  );
   const [newClassName, setNewClassName] = useState('');
   const [newObjective, setNewObjective] = useState('');
+  const [selectedCourseObjectives, setSelectedCourseObjectives] = useState<string[]>([]);
   const [newConfidenceEnabled, setNewConfidenceEnabled] = useState(true);
-  const [selectedInitQIds, setSelectedInitQIds] = useState<string[]>(['q-math-ops-1', 'q-math-ops-2']);
+  const [newRequireAuthJoin, setNewRequireAuthJoin] = useState(false);
+  const [selectedInitQIds, setSelectedInitQIds] = useState<string[]>([]);
+
+  // Sync URL ?session= and ?tab= changes
+  useEffect(() => {
+    if (sessionParam) {
+      setActiveSessionId(sessionParam);
+    }
+    if (tabParam && NAV_ITEMS.some((n) => n.id === tabParam)) {
+      setActiveTab(tabParam);
+    }
+  }, [sessionParam, tabParam]);
+
+  // Fetch linked academic course when `courseId` is present in query string
+  useEffect(() => {
+    if (!courseIdParam || !isTeacherAuthenticated) {
+      setLinkedCourse(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers = await getTeacherAuthHeaders();
+        const res = await fetch(`/api/academic/courses/${encodeURIComponent(courseIdParam)}`, {
+          headers,
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const c = data.course as CourseRecord | undefined;
+        if (!c || cancelled) return;
+        setLinkedCourse(c);
+        setNewTitle((prev) => prev || `${c.courseCode} — Week ${c.currentWeek} Live Check`);
+        setNewSubject(c.courseCode.slice(0, 80));
+        setNewTopic(c.courseTitle.slice(0, 120));
+        setNewClassName((c.section || '').slice(0, 80));
+        setNewLevel(mapCourseLevelToEducationalLevel(c.academicLevel));
+        const cloStrings = c.clos
+          .slice(0, 10)
+          .map((clo) => `${clo.code}: ${clo.shortDescription || clo.officialWording}`.slice(0, 240));
+        setSelectedCourseObjectives(cloStrings);
+        if (!sessionParam) {
+          setShowCreateForm(true);
+        }
+      } catch {
+        // non-blocking
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [courseIdParam, isTeacherAuthenticated, getTeacherAuthHeaders, sessionParam]);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) ?? sessions[0] ?? null,
     [sessions, activeSessionId]
   );
+
+  const effectiveCourseId = courseIdParam || activeSession?.courseId || '';
 
   const selectTab = useCallback(
     (tab: DashboardTab) => {
@@ -145,9 +231,10 @@ export const TeacherDashboardPage: React.FC = () => {
       const next = new URLSearchParams(searchParams);
       next.set('tab', tab);
       if (activeSession?.id) next.set('session', activeSession.id);
+      if (courseIdParam) next.set('courseId', courseIdParam);
       setSearchParams(next, { replace: true });
     },
-    [activeSession?.id, searchParams, setSearchParams]
+    [activeSession?.id, courseIdParam, searchParams, setSearchParams]
   );
 
   // Load teacher sessions & question bank
@@ -168,6 +255,10 @@ export const TeacherDashboardPage: React.FC = () => {
         setSessions(list);
         setActiveSessionId((prev) => {
           if (prev && list.some((s) => s.id === prev)) return prev;
+          if (courseIdParam) {
+            const forCourse = list.find((s) => s.courseId === courseIdParam);
+            if (forCourse) return forCourse.id;
+          }
           return list[0]?.id ?? null;
         });
       }
@@ -178,7 +269,6 @@ export const TeacherDashboardPage: React.FC = () => {
         combinedBank = (bankData.questions ?? []) as DiagnosticQuestion[];
       }
 
-      // Merge Google-signed-in teacher's persisted Firestore question bank
       if (user && user.emailVerified) {
         try {
           const cloudBank = await loadTeacherQuestionBankFirestore();
@@ -195,7 +285,7 @@ export const TeacherDashboardPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [getTeacherAuthHeaders, isTeacherAuthenticated, user]);
+  }, [courseIdParam, getTeacherAuthHeaders, isTeacherAuthenticated, user]);
 
   useEffect(() => {
     void loadWorkspace();
@@ -231,7 +321,7 @@ export const TeacherDashboardPage: React.FC = () => {
     }
   }, [activeSession?.id, loadActiveSessionDetail]);
 
-  // Load analytics when viewing analytics / students / interventions / overview
+  // Load analytics
   const loadAnalytics = useCallback(
     async (sessionId: string) => {
       if (!isTeacherAuthenticated) return;
@@ -260,8 +350,11 @@ export const TeacherDashboardPage: React.FC = () => {
     const es = new EventSource(`/api/sessions/${activeSession.id}/stream`);
     es.onmessage = (evt) => {
       try {
-        const pub = JSON.parse(evt.data) as PublicSessionState;
-        setPublicState(pub);
+        const parsed = JSON.parse(evt.data);
+        const nextPub = parsed?.state ?? parsed;
+        if (nextPub && nextPub.sessionId) {
+          setPublicState(nextPub as PublicSessionState);
+        }
         void loadActiveSessionDetail(activeSession.id);
         void loadAnalytics(activeSession.id);
       } catch {
@@ -272,13 +365,21 @@ export const TeacherDashboardPage: React.FC = () => {
   }, [activeSession?.id, isTeacherAuthenticated, loadActiveSessionDetail, loadAnalytics]);
 
   // Handlers
-
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyAction('create-session');
     setBannerError(null);
     try {
       const headers = await getTeacherAuthHeaders();
+      const objectivesPayload = Array.from(
+        new Set(
+          [
+            ...selectedCourseObjectives,
+            ...(newObjective.trim() ? [newObjective.trim()] : []),
+          ].map((o) => o.slice(0, 240))
+        )
+      ).slice(0, 10);
+
       const res = await fetch('/api/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...headers },
@@ -288,15 +389,27 @@ export const TeacherDashboardPage: React.FC = () => {
           topic: newTopic.trim(),
           educationalLevel: newLevel,
           className: newClassName.trim(),
-          learningObjectives: newObjective.trim() ? [newObjective.trim()] : [],
+          learningObjectives: objectivesPayload,
           confidenceEnabled: newConfidenceEnabled,
           questionIds: selectedInitQIds,
+          ...(courseIdParam ? { courseId: courseIdParam } : {}),
+          requireAuthenticatedJoin: newRequireAuthJoin,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Could not create classroom session.');
 
       const createdSession = data.session as ClassroomSession;
+
+      // Ensure session is also registered on the academic course's linkedLiveSessionIds
+      if (courseIdParam) {
+        await fetch(`/api/academic/courses/${encodeURIComponent(courseIdParam)}/live-sessions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...headers },
+          body: JSON.stringify({ sessionId: createdSession.id }),
+        }).catch(() => {});
+      }
+
       if (user && user.emailVerified) {
         void persistSessionToFirestore(createdSession).catch((err) =>
           console.warn('Firestore session sync skipped:', err)
@@ -307,9 +420,15 @@ export const TeacherDashboardPage: React.FC = () => {
       setActiveSessionId(createdSession.id);
       setShowCreateForm(false);
       setNewTitle('');
-      setNewClassName('');
       setNewObjective('');
-      selectTab('live');
+      setSelectedInitQIds([]);
+
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set('session', createdSession.id);
+      nextParams.set('tab', 'live');
+      if (courseIdParam) nextParams.set('courseId', courseIdParam);
+      setSearchParams(nextParams, { replace: true });
+      setActiveTab('live');
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : 'Unable to create session.');
     } finally {
@@ -390,10 +509,11 @@ export const TeacherDashboardPage: React.FC = () => {
 
   const handleSaveQuestion = async (question: DiagnosticQuestion, addToSession: boolean) => {
     const headers = await getTeacherAuthHeaders();
+    const payload = effectiveCourseId ? { ...question, courseId: effectiveCourseId } : question;
     const bankRes = await fetch('/api/question-bank', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...headers },
-      body: JSON.stringify(question),
+      body: JSON.stringify(payload),
     });
     const bankData = await bankRes.json();
     if (!bankRes.ok) {
@@ -420,6 +540,20 @@ export const TeacherDashboardPage: React.FC = () => {
     }
   };
 
+  const handleDeleteBankQuestion = async (question: DiagnosticQuestion) => {
+    const headers = await getTeacherAuthHeaders();
+    const res = await fetch(`/api/question-bank/${encodeURIComponent(question.id)}`, {
+      method: 'DELETE',
+      headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Could not delete question from bank.');
+    }
+    setQuestionBank((prev) => prev.filter((q) => q.id !== question.id));
+    setSelectedInitQIds((prev) => prev.filter((id) => id !== question.id));
+  };
+
   const handleResetOrDeleteSession = async (session: ClassroomSession, resetOnly: boolean) => {
     setBusyAction('delete-session');
     setBannerError(null);
@@ -435,6 +569,7 @@ export const TeacherDashboardPage: React.FC = () => {
       if (!resetOnly && user && user.emailVerified) {
         void deleteSessionFromFirestore(session.id).catch(() => {});
       }
+      setConfirmSessionAction(null);
       await loadWorkspace();
       if (resetOnly && activeSession?.id === session.id) {
         await loadActiveSessionDetail(session.id);
@@ -469,7 +604,7 @@ export const TeacherDashboardPage: React.FC = () => {
           <StaffSignInCard
             badgeText="Live Diagnostic Quiz Studio"
             heading="Educator Workspace"
-            description="Sign in with your institutional faculty credentials to create live diagnostic classrooms, broadcast questions with join codes and QR projection, and manage your reusable question bank."
+            description="Sign in with your institutional credentials to create live diagnostic classrooms, broadcast questions with join codes and QR projection, and manage your reusable question bank."
           />
           <div className="text-center text-xs text-slate-500 dark:text-slate-400">
             Joining a classroom session as a student?{' '}
@@ -500,31 +635,51 @@ export const TeacherDashboardPage: React.FC = () => {
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100 flex flex-col">
       <TopNav />
 
-      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 flex flex-col lg:flex-row gap-6">
-        {/* Mobile Sidebar Toggle */}
-        <div className="lg:hidden flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3">
-          <div className="min-w-0">
-            <p className="text-xs text-slate-500 dark:text-slate-400">Teacher Workspace</p>
-            <p className="text-sm font-semibold truncate">
+      <div className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 sm:py-6 flex flex-col lg:flex-row gap-6">
+        {/* Compact Mobile Top Bar (< lg) */}
+        <div className="lg:hidden flex items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-3.5 py-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Link
+              to="/professor"
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 px-2.5 py-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-200 shrink-0"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Course Workspace
+            </Link>
+            <p className="text-xs font-semibold truncate text-slate-700 dark:text-slate-200">
               {NAV_ITEMS.find((n) => n.id === activeTab)?.label}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700"
-            aria-label="Toggle dashboard navigation"
+            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 shrink-0"
+            aria-expanded={mobileMenuOpen}
+            aria-label="Toggle studio navigation"
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileMenuOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
         </div>
 
-        {/* Sidebar */}
+        {/* Sidebar (Collapsible on mobile, persistent on lg+) */}
         <aside
           className={`${
             mobileMenuOpen ? 'block' : 'hidden'
-          } lg:block lg:w-64 shrink-0 space-y-5`}
+          } lg:block lg:w-64 shrink-0 space-y-4`}
         >
+          {/* Prominent Back to Course Workspace Link */}
+          <Link
+            to="/professor"
+            className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/80 dark:bg-indigo-950/50 px-3.5 py-2.5 text-xs font-semibold text-indigo-950 dark:text-indigo-200 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              {linkedCourse
+                ? `Back to ${linkedCourse.courseCode} Workspace`
+                : 'Back to Course Workspace'}
+            </span>
+          </Link>
+
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
             <div>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -535,6 +690,17 @@ export const TeacherDashboardPage: React.FC = () => {
               </p>
             </div>
 
+            {linkedCourse && (
+              <div className="rounded-lg bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800 px-2.5 py-2 text-xs">
+                <span className="font-bold text-teal-900 dark:text-teal-200">
+                  {linkedCourse.courseCode}
+                </span>
+                <span className="text-teal-800 dark:text-teal-300 block truncate">
+                  {linkedCourse.courseTitle}
+                </span>
+              </div>
+            )}
+
             {sessions.length > 0 && (
               <div>
                 <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
@@ -542,7 +708,13 @@ export const TeacherDashboardPage: React.FC = () => {
                 </label>
                 <select
                   value={activeSession?.id ?? ''}
-                  onChange={(e) => setActiveSessionId(e.target.value)}
+                  onChange={(e) => {
+                    const sid = e.target.value;
+                    setActiveSessionId(sid);
+                    const next = new URLSearchParams(searchParams);
+                    next.set('session', sid);
+                    setSearchParams(next, { replace: true });
+                  }}
                   className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
                 >
                   {sessions.map((s) => (
@@ -556,7 +728,7 @@ export const TeacherDashboardPage: React.FC = () => {
           </div>
 
           <nav
-            aria-label="Teacher dashboard sections"
+            aria-label="Live Quiz Studio sections"
             className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-2 space-y-1"
           >
             {NAV_ITEMS.map((item) => {
@@ -567,7 +739,7 @@ export const TeacherDashboardPage: React.FC = () => {
                   key={item.id}
                   type="button"
                   onClick={() => selectTab(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left ${
+                  className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors text-left cursor-pointer ${
                     isSelected
                       ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
                       : 'text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60'
@@ -579,7 +751,6 @@ export const TeacherDashboardPage: React.FC = () => {
               );
             })}
           </nav>
-
         </aside>
 
         {/* Main Content Pane */}
@@ -593,7 +764,7 @@ export const TeacherDashboardPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setBannerError(null)}
-                className="text-xs underline shrink-0"
+                className="text-xs underline shrink-0 cursor-pointer"
               >
                 Dismiss
               </button>
@@ -606,10 +777,10 @@ export const TeacherDashboardPage: React.FC = () => {
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
                   <h1 className="text-2xl font-display font-bold text-slate-900 dark:text-slate-50">
-                    Learning Intelligence Overview
+                    Live Diagnostic Quiz Studio
                   </h1>
                   <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Manage live diagnostic classrooms, uncover student reasoning pathways, and
+                    Manage real-time formative checks, uncover student reasoning pathways, and
                     verify instructional impact.
                   </p>
                 </div>
@@ -619,7 +790,7 @@ export const TeacherDashboardPage: React.FC = () => {
                     setShowCreateForm(true);
                     selectTab('sessions');
                   }}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors shrink-0"
+                  className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg transition-colors shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>New Classroom Session</span>
@@ -698,14 +869,14 @@ export const TeacherDashboardPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => selectTab('live')}
-                      className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
+                      className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg cursor-pointer"
                     >
                       Open Live Controls
                     </button>
                     <button
                       type="button"
                       onClick={() => selectTab('analytics')}
-                      className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+                      className="px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
                     >
                       Inspect Analytics
                     </button>
@@ -741,14 +912,15 @@ export const TeacherDashboardPage: React.FC = () => {
                     Classroom Sessions
                   </h2>
                   <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                    Create classrooms with short join codes, reopen sessions, or reset live
-                    responses cleanly.
+                    {linkedCourse
+                      ? `Create or manage live diagnostic sessions linked to ${linkedCourse.courseCode} (${linkedCourse.courseTitle}).`
+                      : 'Create classrooms with short join codes, reopen sessions, or reset live responses cleanly.'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowCreateForm((v) => !v)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
+                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{showCreateForm ? 'Close Form' : 'Create Classroom Session'}</span>
@@ -760,36 +932,46 @@ export const TeacherDashboardPage: React.FC = () => {
                   onSubmit={(e) => void handleCreateSession(e)}
                   className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4"
                 >
-                  <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
-                    New Classroom Session
-                  </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-display font-semibold text-slate-900 dark:text-slate-50">
+                      {linkedCourse
+                        ? `New Live Quiz Session for ${linkedCourse.courseCode}`
+                        : 'New Classroom Session'}
+                    </h3>
+                    {linkedCourse && (
+                      <span className="rounded bg-teal-50 dark:bg-teal-950/60 px-2.5 py-0.5 text-xs font-semibold text-teal-800 dark:text-teal-200">
+                        Auto-linked to {linkedCourse.courseCode}
+                      </span>
+                    )}
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Session Title
+                        Session Title *
                       </label>
                       <input
                         required
                         value={newTitle}
                         onChange={(e) => setNewTitle(e.target.value)}
-                        placeholder="e.g., Grade 8 Algebra Warm-Up"
+                        placeholder="e.g., Week 6 Concept Check"
                         className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Class Name (optional)
+                        Class / Section (optional)
                       </label>
                       <input
                         value={newClassName}
                         onChange={(e) => setNewClassName(e.target.value)}
-                        placeholder="e.g., Section 8B"
+                        placeholder="e.g., Section A"
                         className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Subject
+                        Subject / Course Code *
                       </label>
                       <input
                         required
@@ -800,12 +982,13 @@ export const TeacherDashboardPage: React.FC = () => {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Topic
+                        Topic / Course Title *
                       </label>
                       <input
                         required
                         value={newTopic}
                         onChange={(e) => setNewTopic(e.target.value)}
+                        placeholder="e.g., Market Feasibility & Cost Structure"
                         className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
@@ -827,62 +1010,113 @@ export const TeacherDashboardPage: React.FC = () => {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                        Primary Learning Objective
+                        Additional Learning Objective (optional)
                       </label>
                       <input
                         value={newObjective}
                         onChange={(e) => setNewObjective(e.target.value)}
-                        placeholder="Optional learning objective"
+                        placeholder="Optional custom objective"
                         className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
-                      Pre-select Initial Questions from Bank (optional)
-                    </p>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border border-slate-200 dark:border-slate-800 rounded-lg">
-                      {questionBank.map((q) => {
-                        const checked = selectedInitQIds.includes(q.id);
-                        return (
-                          <label
-                            key={q.id}
-                            className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer p-1.5 rounded hover:bg-slate-50 dark:hover:bg-slate-800"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() =>
-                                setSelectedInitQIds((prev) =>
-                                  checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+                  {/* Course CLO Pills when linkedCourse is loaded */}
+                  {linkedCourse && linkedCourse.clos.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
+                        Targeted Course Learning Outcomes ({selectedCourseObjectives.length} selected)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {linkedCourse.clos.map((clo) => {
+                          const label = `${clo.code}: ${
+                            clo.shortDescription || clo.officialWording
+                          }`.slice(0, 240);
+                          const active = selectedCourseObjectives.includes(label);
+                          return (
+                            <button
+                              key={clo.id}
+                              type="button"
+                              onClick={() =>
+                                setSelectedCourseObjectives((prev) =>
+                                  active ? prev.filter((x) => x !== label) : [...prev, label]
                                 )
                               }
-                              className="mt-0.5 accent-indigo-600"
-                            />
-                            <span className="line-clamp-2">
-                              <strong>{q.subject}:</strong> {q.text}
-                            </span>
-                          </label>
-                        );
-                      })}
+                              title={clo.officialWording}
+                              className={`px-2.5 py-1 rounded-full text-xs font-semibold border cursor-pointer ${
+                                active
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {clo.code}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-2">
-                    <label className="inline-flex items-center gap-2 text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={newConfidenceEnabled}
-                        onChange={(e) => setNewConfidenceEnabled(e.target.checked)}
-                        className="accent-indigo-600"
-                      />
-                      <span>Enable optional 3-level student confidence selector</span>
-                    </label>
+                  {questionBank.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-2">
+                        Pre-select Initial Questions from Bank (optional)
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border border-slate-200 dark:border-slate-800 rounded-lg">
+                        {questionBank.map((q) => {
+                          const checked = selectedInitQIds.includes(q.id);
+                          return (
+                            <label
+                              key={q.id}
+                              className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer p-1.5 rounded hover:bg-slate-50 dark:hover:bg-slate-800"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedInitQIds((prev) =>
+                                    checked ? prev.filter((id) => id !== q.id) : [...prev, q.id]
+                                  )
+                                }
+                                className="mt-0.5 accent-indigo-600"
+                              />
+                              <span className="line-clamp-2">
+                                <strong>{q.subject}:</strong> {q.text}
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2 border-t border-slate-100 dark:border-slate-800">
+                    <div className="space-y-2">
+                      <label className="flex items-center gap-2 text-xs sm:text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newConfidenceEnabled}
+                          onChange={(e) => setNewConfidenceEnabled(e.target.checked)}
+                          className="accent-indigo-600"
+                        />
+                        <span>Enable optional 3-level student confidence selector</span>
+                      </label>
+                      <label className="flex items-center gap-2 text-xs sm:text-sm text-slate-700 dark:text-slate-200 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={newRequireAuthJoin}
+                          onChange={(e) => setNewRequireAuthJoin(e.target.checked)}
+                          className="accent-indigo-600"
+                        />
+                        <span>
+                          Require verified Student Portal sign-in to join (links answers to enrolled student accounts)
+                        </span>
+                      </label>
+                    </div>
                     <button
                       type="submit"
                       disabled={busyAction !== null}
-                      className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50"
+                      className="px-5 py-2.5 text-sm font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-50 shrink-0 cursor-pointer"
                     >
                       {busyAction === 'create-session' ? 'Creating...' : 'Create & Open Lobby'}
                     </button>
@@ -891,78 +1125,146 @@ export const TeacherDashboardPage: React.FC = () => {
               )}
 
               <div className="space-y-3">
-                {sessions.map((s) => (
-                  <div
-                    key={s.id}
-                    className={`bg-white dark:bg-slate-900 border rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
-                      activeSession?.id === s.id
-                        ? 'border-indigo-400 dark:border-indigo-700'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
-                          {s.code}
-                        </span>
-                        <span>·</span>
-                        <span>{s.state}</span>
-                        <span>·</span>
-                        <span>{s.subject}</span>
-                        <span>·</span>
-                        <span>{s.topic}</span>
-                      </div>
-                      <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
-                        {s.title}
-                      </h3>
-                    </div>
+                {sessions.map((s) => {
+                  const isConfirmingReset =
+                    confirmSessionAction?.sessionId === s.id && confirmSessionAction.resetOnly;
+                  const isConfirmingDelete =
+                    confirmSessionAction?.sessionId === s.id && !confirmSessionAction.resetOnly;
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSessionId(s.id);
-                          selectTab('live');
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg"
-                      >
-                        Open Live
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setActiveSessionId(s.id);
-                          selectTab('analytics');
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                      >
-                        Analytics
-                      </button>
-                      <Link
-                        to={`/present/${s.id}`}
-                        className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
-                      >
-                        Present
-                      </Link>
-                      <button
-                        type="button"
-                        title="Clear live participants and responses"
-                        onClick={() => void handleResetOrDeleteSession(s, true)}
-                        className="p-1.5 text-slate-500 hover:text-amber-700 dark:hover:text-amber-400 rounded"
-                      >
-                        <RotateCcw className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        title="Delete classroom session"
-                        onClick={() => void handleResetOrDeleteSession(s, false)}
-                        className="p-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                  return (
+                    <div
+                      key={s.id}
+                      className={`bg-white dark:bg-slate-900 border rounded-xl p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4 ${
+                        activeSession?.id === s.id
+                          ? 'border-indigo-400 dark:border-indigo-700'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                          <span className="font-mono font-bold text-indigo-700 dark:text-indigo-400">
+                            {s.code}
+                          </span>
+                          <span>·</span>
+                          <span>{s.state}</span>
+                          <span>·</span>
+                          <span>{s.subject}</span>
+                          <span>·</span>
+                          <span>{s.topic}</span>
+                          {s.requireAuthenticatedJoin && (
+                            <>
+                              <span>·</span>
+                              <span className="text-teal-700 dark:text-teal-300 font-semibold">
+                                Verified Join
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        <h3 className="text-base font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {s.title}
+                        </h3>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSessionId(s.id);
+                            selectTab('live');
+                          }}
+                          className="px-3 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg cursor-pointer"
+                        >
+                          Open Live
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActiveSessionId(s.id);
+                            selectTab('analytics');
+                          }}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
+                        >
+                          Analytics
+                        </button>
+                        <Link
+                          to={`/present/${s.id}`}
+                          className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+                        >
+                          Present
+                        </Link>
+
+                        {isConfirmingReset ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-xs">
+                            <span className="font-semibold text-amber-900 dark:text-amber-200">
+                              Clear responses?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => void handleResetOrDeleteSession(s, true)}
+                              className="rounded bg-amber-600 px-2 py-0.5 text-white font-semibold hover:bg-amber-700 cursor-pointer"
+                            >
+                              Reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmSessionAction(null)}
+                              className="px-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : isConfirmingDelete ? (
+                          <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 text-xs">
+                            <span className="font-semibold text-rose-800 dark:text-rose-200">
+                              Delete session?
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyAction !== null}
+                              onClick={() => void handleResetOrDeleteSession(s, false)}
+                              className="rounded bg-rose-600 px-2 py-0.5 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+                            >
+                              Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmSessionAction(null)}
+                              className="px-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              title="Clear live participants and responses"
+                              aria-label={`Reset session ${s.title}`}
+                              onClick={() =>
+                                setConfirmSessionAction({ sessionId: s.id, resetOnly: true })
+                              }
+                              className="p-1.5 text-slate-500 hover:text-amber-700 dark:hover:text-amber-400 rounded cursor-pointer"
+                            >
+                              <RotateCcw className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Delete classroom session"
+                              aria-label={`Delete session ${s.title}`}
+                              onClick={() =>
+                                setConfirmSessionAction({ sessionId: s.id, resetOnly: false })
+                              }
+                              className="p-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -989,8 +1291,11 @@ export const TeacherDashboardPage: React.FC = () => {
                 </p>
                 <button
                   type="button"
-                  onClick={() => selectTab('sessions')}
-                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 rounded-lg"
+                  onClick={() => {
+                    setShowCreateForm(true);
+                    selectTab('sessions');
+                  }}
+                  className="px-4 py-2 text-sm font-medium text-white bg-indigo-700 rounded-lg cursor-pointer"
                 >
                   Go to Classroom Sessions
                 </button>
@@ -1036,6 +1341,7 @@ export const TeacherDashboardPage: React.FC = () => {
                 };
                 await handleSaveQuestion(copy, false);
               }}
+              onDeleteQuestion={handleDeleteBankQuestion}
             />
           )}
 
@@ -1114,9 +1420,13 @@ export const TeacherDashboardPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={toggleTheme}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg"
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg cursor-pointer"
                   >
-                    {theme === 'dark' ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4 text-indigo-700" />}
+                    {theme === 'dark' ? (
+                      <Sun className="w-4 h-4 text-amber-400" />
+                    ) : (
+                      <Moon className="w-4 h-4 text-indigo-700" />
+                    )}
                     <span>{theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}</span>
                   </button>
                 </div>
@@ -1129,9 +1439,7 @@ export const TeacherDashboardPage: React.FC = () => {
                       <span>Interface Language &amp; Text Direction</span>
                     </h3>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      Supports English, French, and Arabic (RTL layout). Note: The official 30-item
-                      O*NET® Mini Interest Profiler items remain in validated English per CC BY-ND
-                      4.0 licensing.
+                      Supports English, French, and Arabic with automatic RTL layout direction.
                     </p>
                   </div>
                   <select
@@ -1152,12 +1460,10 @@ export const TeacherDashboardPage: React.FC = () => {
                     <span>Data Minimization &amp; Student Privacy</span>
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Students join live classrooms without passwords, email addresses, or tracking
-                    profiles. Presentation Mode displays strictly aggregate class statistics — never
-                    student names beside wrong answers. AI learning insights transmit only
-                    anonymized misconception counts. Career orientation results stay private in
-                    students&apos; local browser storage by default and are never linked to classroom
-                    errors.
+                    Presentation Mode displays strictly aggregate class statistics — never student
+                    names beside wrong answers. AI learning insights transmit only anonymized
+                    misconception counts. Formative live quiz responses remain separated from
+                    official summative course grades unless explicitly configured in Course Attainment Policy.
                   </p>
                 </div>
 
@@ -1169,7 +1475,7 @@ export const TeacherDashboardPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void signOutAll()}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg"
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
                   >
                     <LogOut className="w-4 h-4" />
                     <span>Sign Out</span>

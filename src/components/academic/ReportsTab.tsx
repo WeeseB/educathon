@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bar,
   BarChart,
@@ -13,7 +13,6 @@ import {
   YAxis,
 } from 'recharts';
 import {
-  Download,
   FileSpreadsheet,
   Info,
   Plus,
@@ -22,6 +21,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
+import { getInstitutionTerminology } from '../../lib/institutionProfile';
 import { roundDisplay } from '../../lib/outcomeEngine';
 import type {
   CourseAnalyticsSnapshot,
@@ -60,6 +60,8 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   getAuthHeaders,
   onUpdateCourse,
 }) => {
+  const terms = getInstitutionTerminology(course.institutionType);
+
   const [anonymized, setAnonymized] = useState(true);
   const [selectedDistAssessmentId, setSelectedDistAssessmentId] = useState<string>(
     analytics.assessmentSummaries[0]?.assessmentId ?? ''
@@ -72,33 +74,64 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
   // Add professor intervention state
   const [showAddIntervention, setShowAddIntervention] = useState(false);
   const [intWeek, setIntWeek] = useState<number>(course.currentWeek);
-  const [intCloIds, setIntCloIds] = useState<string[]>(course.clos[1] ? [course.clos[1].id] : []);
+  const [intCloIds, setIntCloIds] = useState<string[]>(course.clos[0] ? [course.clos[0].id] : []);
   const [intDesc, setIntDesc] = useState('');
   const [savingIntervention, setSavingIntervention] = useState(false);
+
+  // Reset course-specific state cleanly when switching courses
+  useEffect(() => {
+    setCommentary(null);
+    setErrorMsg(null);
+    setShowAddIntervention(false);
+    setIntWeek(course.currentWeek);
+    setIntCloIds(course.clos[0] ? [course.clos[0].id] : []);
+    setIntDesc('');
+    setSelectedDistAssessmentId(analytics.assessmentSummaries[0]?.assessmentId ?? '');
+  }, [course.id]);
+
+  // Keep selected distribution assessment valid when assessments change
+  useEffect(() => {
+    if (
+      analytics.assessmentSummaries.length > 0 &&
+      !analytics.assessmentSummaries.some((a) => a.assessmentId === selectedDistAssessmentId)
+    ) {
+      setSelectedDistAssessmentId(analytics.assessmentSummaries[0].assessmentId);
+    }
+  }, [analytics.assessmentSummaries, selectedDistAssessmentId]);
 
   const selectedDistSummary =
     analytics.assessmentSummaries.find((a) => a.assessmentId === selectedDistAssessmentId) ??
     analytics.assessmentSummaries[0];
 
+  // NEVER coerce null CLO attainment to 0 — keep null so unassessed CLOs are never plotted as 0% bars
   const cloBarData = useMemo(
     () =>
       analytics.cloSummaries.map((c) => ({
         code: c.cloCode,
-        latest:
-          c.latestCohortAttainmentPercent !== null ? roundDisplay(c.latestCohortAttainmentPercent) : 0,
-        cumulative:
+        Latest:
+          c.latestCohortAttainmentPercent !== null
+            ? roundDisplay(c.latestCohortAttainmentPercent)
+            : null,
+        Cumulative:
           c.cumulativeCohortAttainmentPercent !== null
             ? roundDisplay(c.cumulativeCohortAttainmentPercent)
-            : 0,
+            : null,
         hasEvidence: c.studentsWithValidEvidence > 0,
       })),
     [analytics.cloSummaries]
   );
 
+  const anyCloHasAttainment = useMemo(
+    () => cloBarData.some((d) => d.Latest !== null || d.Cumulative !== null),
+    [cloBarData]
+  );
+
   // Build progression chart series across reassessed CLOs
   const trendData = useMemo(() => {
     const assessed = assessments
-      .filter((a) => analytics.assessmentSummaries.some((s) => s.assessmentId === a.id && s.assessedStudents > 0))
+      .filter((a) =>
+        analytics.assessmentSummaries.some((s) => s.assessmentId === a.id && s.assessedStudents > 0)
+      )
       .sort((a, b) => a.academicWeek - b.academicWeek);
 
     return assessed.map((a) => {
@@ -107,9 +140,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       };
       for (const clo of analytics.cloSummaries) {
         const pt = clo.assessmentTrend.find((t) => t.assessmentId === a.id);
-        if (pt) {
-          row[clo.cloCode] = roundDisplay(pt.averagePercent);
-        }
+        row[clo.cloCode] = pt ? roundDisplay(pt.averagePercent) : null;
       }
       return row;
     });
@@ -127,7 +158,10 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         .map((s) => {
           const gapClos = Object.values(s.cloMap)
             .filter((c) => c.meetsThresholdOnLatest === false)
-            .map((c) => `${c.cloCode} (${c.latestPercent !== null ? `${roundDisplay(c.latestPercent)}%` : '—'})`);
+            .map(
+              (c) =>
+                `${c.cloCode} (${c.latestPercent !== null ? `${roundDisplay(c.latestPercent)}%` : '—'})`
+            );
           const missingCount = Object.values(s.cloMap).filter((c) => c.hasInsufficientEvidence).length;
           return { ...s, gapClos, missingCount };
         })
@@ -189,6 +223,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
     e.preventDefault();
     if (!intDesc.trim()) return;
     setSavingIntervention(true);
+    setErrorMsg(null);
     try {
       const newEntry: ProfessorInterventionLog = {
         id: `int_${Date.now()}`,
@@ -206,12 +241,22 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       );
       setIntDesc('');
       setShowAddIntervention(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not save intervention log.');
     } finally {
       setSavingIntervention(false);
     }
   };
 
-  const lineColors = ['#0D9488', '#3730A3', '#D97706', '#E11D48', '#2563EB'];
+  const lineColors = ['#0D9488', '#6366F1', '#D97706', '#E11D48', '#2563EB'];
+  const institutionMetaLine = [
+    course.institutionName,
+    course.faculty,
+    course.department,
+    course.programme,
+  ]
+    .filter((x) => Boolean(x && x.trim()))
+    .join(' · ');
 
   return (
     <div className="space-y-6">
@@ -231,7 +276,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <span className="text-xs text-slate-500">
             {anonymized
               ? 'Safe for departmental/institutional sharing — zero student names or IDs.'
-              : 'Internal professor copy — includes student-level attention appendix.'}
+              : `Internal ${terms.educatorSingular.toLowerCase()} copy — includes student-level attention appendix.`}
           </span>
         </div>
 
@@ -240,7 +285,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             type="button"
             disabled={generatingAi}
             onClick={() => void handleGenerateCommentary()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100 disabled:opacity-50 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200 cursor-pointer"
           >
             <Sparkles className="h-3.5 w-3.5" />
             {generatingAi ? 'Generating Grounded Commentary…' : 'AI Grounded Commentary'}
@@ -250,7 +295,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             type="button"
             disabled={exportingXlsx}
             onClick={() => void handleExportExcel()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
           >
             <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
             {exportingXlsx ? 'Exporting…' : 'Export Excel (.xlsx)'}
@@ -259,7 +304,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
           >
             <Printer className="h-3.5 w-3.5" />
             Print / Save PDF
@@ -268,7 +313,10 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
       </div>
 
       {errorMsg && (
-        <div className="no-print rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+        <div
+          role="alert"
+          className="no-print rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+        >
           {errorMsg}
         </div>
       )}
@@ -280,21 +328,27 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <div>
             <BrandLogo variant="horizontal" size="sm" />
             <h2 className="mt-3 text-xl font-bold text-slate-900 dark:text-white">
-              Course Learning Outcome Assessment Report
+              {terms.courseSingular} {terms.outcomeSingular} Assessment Report
             </h2>
             <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-400">
-              {course.courseCode} — {course.courseTitle} ({course.academicTerm} · {course.section})
+              {course.courseCode} — {course.courseTitle} (
+              {[course.academicTerm, course.section, course.gradeLevel]
+                .filter(Boolean)
+                .join(' · ')}
+              )
             </p>
-            <p className="text-xs text-slate-500">
-              {course.institutionName} · {course.faculty} · {course.department} · {course.programme}
-            </p>
+            {institutionMetaLine && (
+              <p className="text-xs text-slate-500">{institutionMetaLine}</p>
+            )}
           </div>
           <div className="text-right text-xs text-slate-600 dark:text-slate-400">
             <div className="font-semibold text-slate-900 dark:text-white">
-              {anonymized ? 'ANONYMIZED AGGREGATE REPORT' : 'INTERNAL PROFESSOR COPY'}
+              {anonymized ? 'ANONYMIZED AGGREGATE REPORT' : `INTERNAL ${terms.educatorSingular.toUpperCase()} COPY`}
             </div>
             <div>Instructor: {course.ownerName}</div>
-            <div>Academic Progress: Week {course.currentWeek} of {course.totalWeeks}</div>
+            <div>
+              Academic Progress: Week {course.currentWeek} of {course.totalWeeks}
+            </div>
             <div>Attainment Policy v{course.attainmentPolicy.version}</div>
             <div>Generated: {new Date(analytics.computedAt).toLocaleDateString()}</div>
           </div>
@@ -303,7 +357,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         {/* Section 1: Course & Teaching Coverage Summary */}
         <section className="print-break-inside-avoid">
           <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-            1. Enrolment & Teaching Coverage Overview
+            1. Enrolment &amp; Teaching Coverage Overview
           </h3>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
@@ -316,27 +370,31 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">Teaching Coverage (Week {course.currentWeek})</div>
+              <div className="text-xs text-slate-500">
+                Teaching Coverage (Week {course.currentWeek})
+              </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                 {analytics.completedChaptersByCurrentWeek}/{analytics.scheduledChaptersByCurrentWeek}
               </div>
               <div className="text-[11px] text-slate-500">
-                {analytics.completedChaptersTotal}/{analytics.totalChapters} total syllabus chapters completed
+                {analytics.completedChaptersTotal}/{analytics.totalChapters} total chapters completed
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">CLOs Assessed</div>
+              <div className="text-xs text-slate-500">{terms.outcomeCodePrefix}s Assessed</div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-slate-900 dark:text-white">
                 {analytics.cloSummaries.filter((c) => c.studentsWithValidEvidence > 0).length}/
                 {analytics.cloSummaries.length}
               </div>
               <div className="text-[11px] text-slate-500">
-                {analytics.cloSummaries.filter((c) => c.statusCode === 'taught_not_assessed').length} taught
-                without assessment evidence
+                {analytics.cloSummaries.filter((c) => c.statusCode === 'taught_not_assessed').length}{' '}
+                taught without assessment evidence
               </div>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-950/40">
-              <div className="text-xs text-slate-500">CLOs Meeting Cohort Target</div>
+              <div className="text-xs text-slate-500">
+                {terms.outcomeCodePrefix}s Meeting Cohort Target
+              </div>
               <div className="mt-1 text-2xl font-bold tabular-nums text-teal-700 dark:text-teal-300">
                 {
                   analytics.cloSummaries.filter(
@@ -358,49 +416,61 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         {/* Section 2: CLO Attainment Chart & Table */}
         <section className="print-break-inside-avoid">
           <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-            2. Course Learning Outcomes (CLO) Attainment
+            2. {terms.outcomePlural} Attainment
           </h3>
-          <div className="mt-3 h-72 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={cloBarData} margin={{ top: 12, right: 20, left: 0, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
-                <XAxis dataKey="code" tick={{ fontSize: 12 }} />
-                <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 12 }} />
-                <Tooltip
-                  formatter={(val) =>
-                    val !== null && val !== undefined ? `${val}%` : 'No evidence'
-                  }
-                />
-                <Legend wrapperStyle={{ fontSize: 12 }} />
-                {course.attainmentPolicy.cohortTargetPercent !== null && (
-                  <ReferenceLine
-                    y={course.attainmentPolicy.cohortTargetPercent}
-                    stroke="#E11D48"
-                    strokeDasharray="4 4"
-                    label={{
-                      value: `Target ${course.attainmentPolicy.cohortTargetPercent}%`,
-                      position: 'right',
-                      fontSize: 11,
-                      fill: '#E11D48',
-                    }}
+          {!anyCloHasAttainment ? (
+            <div className="mt-3 flex h-48 items-center justify-center rounded-xl border border-dashed border-slate-300 p-6 text-center text-xs text-slate-500 dark:border-slate-700">
+              No graded {terms.outcomeCodePrefix} attainment evidence is available yet (or individual threshold is unset).
+              Unassessed outcomes are never plotted as 0%.
+            </div>
+          ) : (
+            <div className="mt-3 h-72 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={cloBarData} margin={{ top: 12, right: 48, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.35} />
+                  <XAxis dataKey="code" tick={{ fontSize: 12 }} />
+                  <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 12 }} />
+                  <Tooltip
+                    formatter={(val) =>
+                      val !== null && val !== undefined ? `${val}%` : 'Not yet assessed'
+                    }
                   />
-                )}
-                <Bar dataKey="latest" name="Latest Attainment (%)" fill="#0D9488" radius={[4, 4, 0, 0]} />
-                <Bar
-                  dataKey="cumulative"
-                  name="Cumulative Attainment (%)"
-                  fill="#3730A3"
-                  radius={[4, 4, 0, 0]}
-                />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
+                  <Legend wrapperStyle={{ fontSize: 12 }} />
+                  {course.attainmentPolicy.cohortTargetPercent !== null && (
+                    <ReferenceLine
+                      y={course.attainmentPolicy.cohortTargetPercent}
+                      stroke="#E11D48"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `Target ${course.attainmentPolicy.cohortTargetPercent}%`,
+                        position: 'right',
+                        fontSize: 11,
+                        fill: '#E11D48',
+                      }}
+                    />
+                  )}
+                  <Bar
+                    dataKey="Latest"
+                    name="Latest Attainment (%)"
+                    fill="#0D9488"
+                    radius={[4, 4, 0, 0]}
+                  />
+                  <Bar
+                    dataKey="Cumulative"
+                    name="Cumulative Attainment (%)"
+                    fill="#6366F1"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
 
           <div className="mt-4 overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950">
-                  <th className="px-3 py-2 font-semibold">CLO</th>
+                  <th className="px-3 py-2 font-semibold">{terms.outcomeCodePrefix}</th>
                   <th className="px-3 py-2 font-semibold">Short Description</th>
                   <th className="px-3 py-2 text-center font-semibold">Assessed / Active</th>
                   <th className="px-3 py-2 text-right font-semibold">Latest Attainment</th>
@@ -446,28 +516,46 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
                 3. Assessment Score Distribution
               </h3>
-              <select
-                value={selectedDistSummary?.assessmentId ?? ''}
-                onChange={(e) => setSelectedDistAssessmentId(e.target.value)}
-                className="no-print rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
-              >
-                {analytics.assessmentSummaries.map((a) => (
-                  <option key={a.assessmentId} value={a.assessmentId}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              {analytics.assessmentSummaries.length > 0 && (
+                <select
+                  value={selectedDistSummary?.assessmentId ?? ''}
+                  onChange={(e) => setSelectedDistAssessmentId(e.target.value)}
+                  className="no-print rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {analytics.assessmentSummaries.map((a) => (
+                    <option key={a.assessmentId} value={a.assessmentId}>
+                      {a.name} (W{a.academicWeek})
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
-            {selectedDistSummary && (
+            {!selectedDistSummary ? (
+              <div className="mt-2 flex h-56 items-center justify-center rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
+                No assessments configured yet for this {terms.courseSingular.toLowerCase()}.
+              </div>
+            ) : selectedDistSummary.assessedStudents === 0 ? (
+              <div className="mt-2 flex h-56 flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
+                <p className="font-semibold text-slate-700 dark:text-slate-300">
+                  0 Graded Students on {selectedDistSummary.name}
+                </p>
+                <p className="mt-1 max-w-xs">
+                  Enter or import student marks in the Assessments tab to plot the score histogram
+                  {selectedDistSummary.absentStudents > 0
+                    ? ` (${selectedDistSummary.absentStudents} marked absent)`
+                    : ''}.
+                </p>
+              </div>
+            ) : (
               <>
                 <div className="mt-2 h-56 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={selectedDistSummary.distributionBuckets}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.35} />
                       <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                       <Tooltip />
-                      <Bar dataKey="count" name="Students" fill="#1E1B4B" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="count" name="Students" fill="#6366F1" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -505,14 +593,14 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
             </h3>
             {trendCloCodes.length === 0 ? (
               <div className="mt-2 flex h-56 items-center justify-center rounded-xl border border-dashed border-slate-300 p-4 text-center text-xs text-slate-500 dark:border-slate-700">
-                Reassess a CLO across two or more graded assessments to visualize cohort progression over
-                the semester.
+                Reassess a {terms.outcomeCodePrefix} across two or more graded assessments to visualize cohort
+                progression over time.
               </div>
             ) : (
               <div className="mt-2 h-56 w-full rounded-xl border border-slate-200 bg-slate-50/40 p-3 dark:border-slate-800 dark:bg-slate-950/30">
                 <ResponsiveContainer width="100%" height="100%">
-                  <LineChart data={trendData} margin={{ top: 10, right: 16, left: 0, bottom: 5 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#cbd5e1" opacity={0.5} />
+                  <LineChart data={trendData} margin={{ top: 10, right: 24, left: 0, bottom: 5 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.35} />
                     <XAxis dataKey="name" tick={{ fontSize: 11 }} />
                     <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
                     <Tooltip
@@ -542,12 +630,12 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         <section className="print-break-inside-avoid">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-sm font-bold uppercase tracking-wide text-indigo-950 dark:text-indigo-300">
-              5. Recorded Professor Interventions & Continuous Improvement Log
+              5. Recorded {terms.educatorSingular} Interventions &amp; Continuous Improvement Log
             </h3>
             <button
               type="button"
               onClick={() => setShowAddIntervention((v) => !v)}
-              className="no-print inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+              className="no-print inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               Log Intervention
@@ -569,13 +657,13 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                     min={1}
                     max={course.totalWeeks}
                     value={intWeek}
-                    onChange={(e) => setIntWeek(Number(e.target.value))}
+                    onChange={(e) => setIntWeek(Number(e.target.value) || 1)}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                   />
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Target CLOs
+                    Target {terms.outcomeCodePrefix}s
                   </label>
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {course.clos.map((c) => {
@@ -589,10 +677,10 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                               active ? prev.filter((x) => x !== c.id) : [...prev, c.id]
                             )
                           }
-                          className={`rounded-md px-2 py-1 text-xs font-medium ${
+                          className={`rounded-md px-2 py-1 text-xs font-medium cursor-pointer ${
                             active
                               ? 'bg-indigo-950 text-white dark:bg-indigo-600'
-                              : 'bg-white text-slate-700 ring-1 ring-slate-300 dark:bg-slate-900 dark:text-slate-300'
+                              : 'bg-white text-slate-700 ring-1 ring-slate-300 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
                           }`}
                         >
                           {c.code}
@@ -611,7 +699,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                   required
                   value={intDesc}
                   onChange={(e) => setIntDesc(e.target.value)}
-                  placeholder="e.g., Conducted dedicated workshop on Porter's Five Forces & feasibility analysis prior to Test 2."
+                  placeholder="e.g., Conducted dedicated workshop on key problem areas prior to reassessment."
                   className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
                 />
               </div>
@@ -619,14 +707,14 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowAddIntervention(false)}
-                  className="rounded-lg border border-slate-300 px-3 py-1 text-xs"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1 text-xs cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={savingIntervention}
-                  className="rounded-lg bg-indigo-950 px-3 py-1 text-xs font-semibold text-white"
+                  className="rounded-lg bg-indigo-950 dark:bg-indigo-600 px-3 py-1 text-xs font-semibold text-white cursor-pointer"
                 >
                   {savingIntervention ? 'Saving…' : 'Save Intervention'}
                 </button>
@@ -664,7 +752,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
           <section className="print-break-inside-avoid rounded-xl border border-teal-200 bg-teal-50/40 p-5 dark:border-teal-900 dark:bg-teal-950/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold uppercase tracking-wide text-teal-900 dark:text-teal-200">
-                6. Grounded Analytical Commentary (AI Draft — Professor Review Required)
+                6. Grounded Analytical Commentary (AI Draft — {terms.educatorSingular} Review Required)
               </h3>
               <span className="rounded bg-teal-100 px-2 py-0.5 text-[11px] font-medium text-teal-800 dark:bg-teal-900/50 dark:text-teal-200">
                 Generated from anonymized aggregate statistics only
@@ -677,7 +765,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <div>
                 <h4 className="font-semibold text-emerald-800 dark:text-emerald-300">Key Strengths</h4>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.keyStrengths.map((s, i) => (
+                  {(commentary.keyStrengths || []).map((s, i) => (
                     <li key={i}>{s}</li>
                   ))}
                 </ul>
@@ -685,50 +773,53 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <div>
                 <h4 className="font-semibold text-rose-800 dark:text-rose-300">Identified Learning Gaps</h4>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.learningGaps.map((s, i) => (
+                  {(commentary.learningGaps || []).map((s, i) => (
                     <li key={i}>{s}</li>
                   ))}
                 </ul>
               </div>
               <div>
                 <h4 className="font-semibold text-indigo-900 dark:text-indigo-300">
-                  Reassessment & Teaching Alignment Notes
+                  Reassessment &amp; Teaching Alignment Notes
                 </h4>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {[...commentary.reassessmentObservations, ...commentary.teachingAlignmentNotes].map(
-                    (s, i) => (
-                      <li key={i}>{s}</li>
-                    )
-                  )}
+                  {[
+                    ...(commentary.reassessmentObservations || []),
+                    ...(commentary.teachingAlignmentNotes || []),
+                  ].map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
                 </ul>
               </div>
               <div>
                 <h4 className="font-semibold text-teal-900 dark:text-teal-300">Recommended Next Actions</h4>
                 <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-700 dark:text-slate-300">
-                  {commentary.recommendedNextActions.map((s, i) => (
+                  {(commentary.recommendedNextActions || []).map((s, i) => (
                     <li key={i}>{s}</li>
                   ))}
                 </ul>
               </div>
             </div>
-            <p className="mt-3 text-[11px] italic text-slate-500">{commentary.groundedNotice}</p>
+            {commentary.groundedNotice && (
+              <p className="mt-3 text-[11px] italic text-slate-500">{commentary.groundedNotice}</p>
+            )}
           </section>
         )}
 
         {/* Section 7: Methodology & Limitations Disclosure */}
         <section className="print-break-inside-avoid rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
           <div className="flex items-center gap-1.5 font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
-            <Info className="h-4 w-4 text-indigo-700" />
-            Methodology & Limitations Disclosure
+            <Info className="h-4 w-4 text-indigo-700 dark:text-indigo-400" />
+            Methodology &amp; Limitations Disclosure
           </div>
           <ul className="mt-2 list-disc space-y-1 pl-5 leading-relaxed">
             <li>
               <strong>Deterministic Attainment Calculation:</strong> All percentages are computed directly
-              from professor-entered exercise-level marks and approved Exercise × CLO allocations. Multi-CLO
-              items enforce allocated max marks ≤ item max marks to prevent double counting.
+              from educator-entered exercise-level marks and approved Exercise × {terms.outcomeCodePrefix} allocations.
+              Multi-outcome items enforce allocated max marks ≤ item max marks to prevent double counting.
             </li>
             <li>
-              <strong>Thresholds & Denominators:</strong> Individual mastery threshold is{' '}
+              <strong>Thresholds &amp; Denominators:</strong> Individual mastery threshold is{' '}
               {course.attainmentPolicy.individualThresholdPercent !== null
                 ? `${course.attainmentPolicy.individualThresholdPercent}% (${course.attainmentPolicy.individualThresholdSource})`
                 : 'unset (descriptive reporting only)'}
@@ -737,16 +828,17 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                 ? `${course.attainmentPolicy.cohortTargetPercent}%`
                 : 'unset'}
               . Withdrawn students ({analytics.withdrawnCount}) are excluded from active mastery denominators.
+              Unassessed outcomes remain null and are never plotted as 0%.
             </li>
             <li>
               <strong>Formative Separation:</strong> Live diagnostic classroom quizzes are strictly formative
-              and excluded from summative CLO calculations unless explicitly changed in Attainment Policy.
+              and excluded from summative {terms.outcomeCodePrefix} calculations unless explicitly enabled in Attainment Policy.
             </li>
             <li>
-              <strong>Programme / Student Outcomes:</strong>{' '}
+              <strong>{terms.programmeOutcomeLabel}:</strong>{' '}
               {course.attainmentPolicy.programmeAggregationConfigured
-                ? 'Course contributions follow the configured institutional aggregation rule.'
-                : 'Course contributions to Programme / Student Outcomes are presented transparently by linked CLO without fabricating an official cross-course accreditation compliance score.'}
+                ? 'Contributions follow the configured institutional aggregation rule.'
+                : `Contributions to ${terms.programmeOutcomeLabel} are presented transparently by linked ${terms.outcomeCodePrefix} without fabricating an official cross-course compliance score.`}
             </li>
           </ul>
         </section>
@@ -755,7 +847,7 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
         {!anonymized && (
           <section className="print-break-inside-avoid rounded-xl border border-rose-200 bg-rose-50/30 p-4 dark:border-rose-900/50 dark:bg-rose-950/10">
             <h3 className="text-sm font-bold uppercase tracking-wide text-rose-900 dark:text-rose-200">
-              Internal Professor Appendix — Active Students Requiring Follow-Up ({studentsWithGaps.length})
+              Internal {terms.educatorSingular} Appendix — Active Students Requiring Follow-Up ({studentsWithGaps.length})
             </h3>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
               Confidential academic advising reference. Enable Anonymized Mode before sharing externally.
@@ -764,10 +856,12 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-rose-200 dark:border-rose-900/50">
-                    <th className="py-1.5 pr-3 font-semibold">Student ID</th>
+                    <th className="py-1.5 pr-3 font-semibold">{terms.studentIdLabel}</th>
                     <th className="py-1.5 pr-3 font-semibold">Name</th>
-                    <th className="py-1.5 pr-3 font-semibold">CLOs Below Threshold (Latest)</th>
-                    <th className="py-1.5 font-semibold">Missing CLO Evidence</th>
+                    <th className="py-1.5 pr-3 font-semibold">
+                      {terms.outcomeCodePrefix}s Below Threshold (Latest)
+                    </th>
+                    <th className="py-1.5 font-semibold">Missing {terms.outcomeCodePrefix} Evidence</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-rose-100 dark:divide-rose-900/30">
@@ -778,7 +872,9 @@ export const ReportsTab: React.FC<ReportsTabProps> = ({
                       <td className="py-1.5 pr-3 text-rose-800 dark:text-rose-300">
                         {s.gapClos.length > 0 ? s.gapClos.join(', ') : 'None recorded'}
                       </td>
-                      <td className="py-1.5">{s.missingCount} / {course.clos.length} CLOs</td>
+                      <td className="py-1.5">
+                        {s.missingCount} / {course.clos.length} {terms.outcomeCodePrefix}s
+                      </td>
                     </tr>
                   ))}
                 </tbody>

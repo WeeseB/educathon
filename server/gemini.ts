@@ -14,11 +14,24 @@ import type {
 } from '../src/types/domain.ts';
 
 /** CL-18: documented default model; override with GEMINI_MODEL. */
-export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
+export const DEFAULT_GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 const DEFAULT_MODEL = DEFAULT_GEMINI_MODEL;
+
+export const SAFE_AI_UNAVAILABLE_MESSAGE =
+  'AI assistance is currently unavailable on this server. Use the manual workflow or contact your institution IT administrator.';
+
+/** Error raised when AI API credentials are missing or invalid on the server (HTTP 503). */
+export class AiConfigurationError extends Error {
+  readonly status = 503;
+  constructor(message = SAFE_AI_UNAVAILABLE_MESSAGE) {
+    super(message);
+    this.name = 'AiConfigurationError';
+  }
+}
 
 /** Error raised when Gemini output fails runtime schema validation (never retried). */
 export class AiResponseValidationError extends Error {
+  readonly status = 502;
   constructor(message: string) {
     super(message);
     this.name = 'AiResponseValidationError';
@@ -31,6 +44,50 @@ export class TransientAiError extends Error {
     super(message);
     this.name = 'TransientAiError';
   }
+}
+
+const PROMPT_CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g;
+
+/**
+ * Escapes untrusted prompt-boundary tags (`</UNTRUSTED_CONTENT>`, `UNTRUSTED_DOCUMENT_END`, etc.)
+ * and control characters before interpolating educator/student/document strings into prompts.
+ */
+export function escapeUntrustedPromptText(text: string | undefined | null): string {
+  return String(text ?? '')
+    .replace(PROMPT_CONTROL_CHARS, '')
+    .replace(
+      /<\s*\/?\s*(?:UNTRUSTED[\s_-]*(?:CONTENT|UPLOADED[\s_-]*DOCUMENT|DOCUMENT)?|ANONYMIZED[\s_-]*CLASSROOM[\s_-]*SUMMARY)[^>]*>?/gi,
+      '[escaped-delimiter]'
+    )
+    .replace(/\b(?:UNTRUSTED_DOCUMENT_END|END\s+UNTRUSTED\s+ATTACHED\s+FILE)\b/gi, '[escaped-delimiter]');
+}
+
+export function sanitizeAiUpstreamError(err: unknown): Error {
+  if (err instanceof AiConfigurationError || err instanceof AiResponseValidationError) {
+    return err;
+  }
+  const status =
+    err instanceof ApiError
+      ? err.status
+      : typeof (err as { status?: unknown })?.status === 'number'
+        ? (err as { status: number }).status
+        : undefined;
+
+  if (status === 429) {
+    const rateErr = new Error(
+      'AI rate limit reached. Please wait a moment before trying again, or continue with the manual workflow.'
+    ) as Error & { status: number };
+    rateErr.status = 429;
+    return rateErr;
+  }
+  if (status === 401 || status === 403 || status === 404 || (typeof status === 'number' && status >= 400)) {
+    return new AiConfigurationError();
+  }
+  const msg = err instanceof Error ? err.message : '';
+  if (/api[_\s-]*key|secrets|unauthenticated|permission_denied|quota/i.test(msg)) {
+    return new AiConfigurationError();
+  }
+  return new AiConfigurationError();
 }
 
 const TRANSIENT_NETWORK_CODES = new Set([
@@ -55,7 +112,7 @@ const TRANSIENT_NETWORK_CODES = new Set([
  */
 export function isTransientGeminiError(err: unknown, depth = 0): boolean {
   if (!err || typeof err !== 'object' || depth > 3) return false;
-  if (err instanceof AiResponseValidationError) return false;
+  if (err instanceof AiResponseValidationError || err instanceof AiConfigurationError) return false;
   if (err instanceof TransientAiError) return true;
   const e = err as { name?: string; message?: string; status?: unknown; code?: unknown; cause?: unknown };
   const status =
@@ -101,12 +158,10 @@ export const zLooseStringArray = z
   .nullish()
   .transform((v) => v ?? []);
 
-function getClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+export function getGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Add your Gemini API key in Settings > Secrets, or use the prevalidated question bank.'
-    );
+    throw new AiConfigurationError();
   }
   return new GoogleGenAI({
     apiKey,
@@ -127,7 +182,7 @@ async function callStructuredJson<S extends z.ZodType>(params: {
   timeoutMs?: number;
 }): Promise<z.output<S>> {
   const { systemInstruction, prompt, schema, validator, maxRetries = 2, timeoutMs = 28000 } = params;
-  const ai = getClient();
+  const ai = getGeminiClient();
 
   let lastError: unknown = null;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -159,9 +214,7 @@ async function callStructuredJson<S extends z.ZodType>(params: {
       }
     }
   }
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('Gemini structured generation failed after retries.');
+  throw sanitizeAiUpstreamError(lastError);
 }
 
 const OPTION_SCHEMA = {
@@ -321,12 +374,12 @@ Rules:
 - Never claim certainty about student cognition; frame reasoning pathways as plausible hypotheses.`;
 
   const prompt = `<UNTRUSTED_CONTENT>
-Subject: ${input.subject}
-Topic: ${input.topic}
-Educational Level: ${input.educationalLevel}
-Learning Objective: ${input.learningObjective || 'Infer concise objective'}
-Question: ${input.questionText}
-Correct Answer: ${input.correctAnswer}
+Subject: ${escapeUntrustedPromptText(input.subject)}
+Topic: ${escapeUntrustedPromptText(input.topic)}
+Educational Level: ${escapeUntrustedPromptText(input.educationalLevel)}
+Learning Objective: ${escapeUntrustedPromptText(input.learningObjective || 'Infer concise objective')}
+Question: ${escapeUntrustedPromptText(input.questionText)}
+Correct Answer: ${escapeUntrustedPromptText(input.correctAnswer)}
 </UNTRUSTED_CONTENT>
 
 Generate 3 plausible incorrect distractors, a concise explanation of the correct answer, and a crisp learning objective.`;
@@ -400,16 +453,16 @@ Rules:
 - Wrap mathematical notation cleanly in $...$ LaTeX syntax.`;
 
   const prompt = `<UNTRUSTED_CONTENT>
-Subject: ${input.subject}
-Chapter/Topic: ${input.topic}
-Educational Level: ${input.educationalLevel}
-Question Type: ${input.questionType}
-Difficulty: ${input.difficulty}
+Subject: ${escapeUntrustedPromptText(input.subject)}
+Chapter/Topic: ${escapeUntrustedPromptText(input.topic)}
+Educational Level: ${escapeUntrustedPromptText(input.educationalLevel)}
+Question Type: ${escapeUntrustedPromptText(input.questionType)}
+Difficulty: ${escapeUntrustedPromptText(input.difficulty)}
 Number of Questions: ${safeCount}
-Learning Objectives: ${input.learningObjectives || 'Derive appropriate objectives'}
-Specific Concepts to Investigate: ${input.targetConcepts || 'Common conceptual misconceptions for this topic'}
+Learning Objectives: ${escapeUntrustedPromptText(input.learningObjectives || 'Derive appropriate objectives')}
+Specific Concepts to Investigate: ${escapeUntrustedPromptText(input.targetConcepts || 'Common conceptual misconceptions for this topic')}
 Reference Teaching Material:
-${(input.teachingMaterial || '').slice(0, 2500)}
+${escapeUntrustedPromptText((input.teachingMaterial || '').slice(0, 2500))}
 </UNTRUSTED_CONTENT>
 
 Generate ${safeCount} high-quality diagnostic multiple-choice questions.`;
@@ -502,15 +555,15 @@ Rules:
 - Verify all arithmetic and scientific accuracy.`;
 
   const prompt = `<UNTRUSTED_CONTENT>
-Subject: ${input.subject}
-Topic: ${input.topic}
-Educational Level: ${input.educationalLevel}
-Target Misconception ID: ${input.misconceptionId}
-Misconception Title: ${input.misconceptionTitle}
-Learning Objective: ${input.learningObjective}
-Anonymized Evidence Summary: ${input.evidenceSummaryText}
+Subject: ${escapeUntrustedPromptText(input.subject)}
+Topic: ${escapeUntrustedPromptText(input.topic)}
+Educational Level: ${escapeUntrustedPromptText(input.educationalLevel)}
+Target Misconception ID: ${escapeUntrustedPromptText(input.misconceptionId)}
+Misconception Title: ${escapeUntrustedPromptText(input.misconceptionTitle)}
+Learning Objective: ${escapeUntrustedPromptText(input.learningObjective)}
+Anonymized Evidence Summary: ${escapeUntrustedPromptText(input.evidenceSummaryText)}
 Existing Questions (DO NOT REPEAT THESE EXACT OPERANDS OR SCENARIOS):
-${input.existingQuestionTexts.map((t, idx) => `${idx + 1}. ${t}`).join('\n')}
+${input.existingQuestionTexts.map((t, idx) => `${idx + 1}. ${escapeUntrustedPromptText(t)}`).join('\n')}
 </UNTRUSTED_CONTENT>
 
 Return a concise teachingNote and one fresh verificationQuestion.`;

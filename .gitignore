@@ -7,5 +7,10 @@ coverage/
 .env*
 !.env.example
 .conceptlens_academic_state.json
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+verification/.store-*
+verification/.sec-*
 
 data/

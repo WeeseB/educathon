@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -11,18 +11,22 @@ import {
   FileText,
   Globe,
   LayoutDashboard,
+  Link2,
   LogOut,
+  Menu,
   Moon,
   Plus,
+  Presentation,
   Radio,
   RefreshCw,
   Settings,
   Sun,
   Target,
   TrendingUp,
+  UserCheck,
   Users,
+  X,
 } from 'lucide-react';
-import { BrandLogo } from '../components/BrandLogo';
 import { TopNav } from '../components/TopNav';
 import { AssessmentsTab } from '../components/academic/AssessmentsTab';
 import { ExerciseBankTab } from '../components/academic/ExerciseBankTab';
@@ -35,6 +39,7 @@ import { SyllabusTab } from '../components/academic/SyllabusTab';
 import { TeachingProgressTab } from '../components/academic/TeachingProgressTab';
 import { StaffPasswordChangeCard, StaffSignInCard } from '../components/auth/StaffAuthCards';
 import { useApp, type AppLocale } from '../context/AppContext';
+import { getInstitutionTerminology } from '../lib/institutionProfile';
 import type {
   AssessmentRubric,
   AuditLogEntry,
@@ -48,6 +53,8 @@ import type {
   StudentAssessmentGrade,
   StudentProfile,
 } from '../types/academic';
+import type { ClassroomSession } from '../types/domain';
+import type { InstitutionType } from '../types/rbac';
 
 type SidebarSection =
   | 'overview'
@@ -86,6 +93,8 @@ interface CourseListSummary {
   academicTerm: string;
   section: string;
   institutionName: string;
+  institutionType?: InstitutionType;
+  gradeLevel?: string;
   currentWeek: number;
   totalWeeks: number;
   isDemonstrationCourse: boolean;
@@ -104,7 +113,9 @@ interface FullCourseBundle {
   grades: StudentAssessmentGrade[];
   rubrics: AssessmentRubric[];
   rubricEvaluations: RubricEvaluationRecord[];
-  revisions: GradeRevisionRecord[];
+  gradeRevisions?: GradeRevisionRecord[];
+  revisions?: GradeRevisionRecord[];
+  linkedLiveSessions?: ClassroomSession[];
   gradeImports: GradeImportAudit[];
   auditLogs: AuditLogEntry[];
   analytics: CourseAnalyticsSnapshot;
@@ -128,6 +139,8 @@ export function ProfessorPortalPage() {
 
   const [sidebar, setSidebar] = useState<SidebarSection>('courses');
   const [courseTab, setCourseTab] = useState<CourseWorkspaceTab>('overview');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
   const [courses, setCourses] = useState<CourseListSummary[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [bundle, setBundle] = useState<FullCourseBundle | null>(null);
@@ -135,6 +148,30 @@ export function ProfessorPortalPage() {
   const [loadingBundle, setLoadingBundle] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // Educator live sessions for linking & displaying rich session cards in Live Quizzes tab
+  const [allTeacherSessions, setAllTeacherSessions] = useState<ClassroomSession[]>([]);
+  const [sessionToLinkId, setSessionToLinkId] = useState<string>('');
+  const [linkingSession, setLinkingSession] = useState(false);
+  const [liveQuizFeedback, setLiveQuizFeedback] = useState<{
+    tone: 'ok' | 'err';
+    text: string;
+  } | null>(null);
+
+  const staffTerms = getInstitutionTerminology(staffIdentity?.institutionType);
+  const activeTerms = getInstitutionTerminology(
+    bundle?.course.institutionType || staffIdentity?.institutionType
+  );
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileNavOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mobileNavOpen]);
 
   const loadCourseList = useCallback(async () => {
     setLoadingCourses(true);
@@ -152,6 +189,8 @@ export function ProfessorPortalPage() {
         academicTerm: row.course.academicTerm,
         section: row.course.section,
         institutionName: row.course.institutionName,
+        institutionType: row.course.institutionType,
+        gradeLevel: row.course.gradeLevel,
         currentWeek: row.course.currentWeek,
         totalWeeks: row.course.totalWeeks,
         isDemonstrationCourse: row.course.isDemonstrationCourse,
@@ -174,12 +213,14 @@ export function ProfessorPortalPage() {
   }, [getTeacherAuthHeaders]);
 
   const loadCourseBundle = useCallback(
-    async (courseId: string) => {
+    async (courseId: string, options?: { silent?: boolean }) => {
       if (!courseId) {
         setBundle(null);
         return;
       }
-      setLoadingBundle(true);
+      if (!options?.silent) {
+        setLoadingBundle(true);
+      }
       setLoadError(null);
       try {
         const headers = await getTeacherAuthHeaders();
@@ -190,26 +231,57 @@ export function ProfessorPortalPage() {
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : 'Unable to load course workspace.');
       } finally {
-        setLoadingBundle(false);
+        if (!options?.silent) {
+          setLoadingBundle(false);
+        }
       }
     },
     [getTeacherAuthHeaders]
   );
 
+  const loadTeacherLiveSessions = useCallback(async () => {
+    if (!isTeacherAuthenticated) return;
+    try {
+      const headers = await getTeacherAuthHeaders();
+      const res = await fetch('/api/sessions', { headers });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => ({}));
+      setAllTeacherSessions(Array.isArray(data.sessions) ? (data.sessions as ClassroomSession[]) : []);
+    } catch {
+      // non-blocking
+    }
+  }, [getTeacherAuthHeaders, isTeacherAuthenticated]);
+
+  useEffect(() => {
+    setSelectedCourseId('');
+    setBundle(null);
+    setLoadError(null);
+  }, [staffIdentity?.id]);
+
   useEffect(() => {
     if (isTeacherAuthenticated) {
       void loadCourseList();
+      void loadTeacherLiveSessions();
     } else {
       setCourses([]);
+      setSelectedCourseId('');
       setBundle(null);
+      setAllTeacherSessions([]);
     }
-  }, [isTeacherAuthenticated, loadCourseList]);
+  }, [isTeacherAuthenticated, staffIdentity?.id, loadCourseList, loadTeacherLiveSessions]);
 
   useEffect(() => {
     if (isTeacherAuthenticated && selectedCourseId) {
+      setLiveQuizFeedback(null);
       void loadCourseBundle(selectedCourseId);
     }
   }, [isTeacherAuthenticated, selectedCourseId, loadCourseBundle]);
+
+  useEffect(() => {
+    if (isTeacherAuthenticated && courseTab === 'live_quizzes') {
+      void loadTeacherLiveSessions();
+    }
+  }, [isTeacherAuthenticated, courseTab, loadTeacherLiveSessions]);
 
   const handleUpdateCourse = async (
     patch: Partial<CourseRecord>,
@@ -227,15 +299,14 @@ export function ProfessorPortalPage() {
       const data = await res.json().catch(() => ({}));
       throw new Error(data.error || 'Could not update course.');
     }
-    await loadCourseBundle(bundle.course.id);
+    await loadCourseBundle(bundle.course.id, { silent: true });
     await loadCourseList();
   };
-
-
 
   // Sync sidebar clicks cleanly with course tabs
   const handleSidebarSelect = (section: SidebarSection) => {
     setSidebar(section);
+    setMobileNavOpen(false);
     if (section === 'students') setCourseTab('students');
     else if (section === 'assessments') setCourseTab('assessments');
     else if (section === 'live_quizzes') setCourseTab('live_quizzes');
@@ -244,15 +315,96 @@ export function ProfessorPortalPage() {
     else if (section === 'courses') setCourseTab('overview');
   };
 
+  // Sync horizontal course tab clicks back to sidebar active highlight
+  const handleCourseTabSelect = (tab: CourseWorkspaceTab) => {
+    setCourseTab(tab);
+    if (tab === 'students') setSidebar('students');
+    else if (tab === 'assessments' || tab === 'bank') setSidebar('assessments');
+    else if (tab === 'live_quizzes') setSidebar('live_quizzes');
+    else if (tab === 'outcomes') setSidebar('outcomes');
+    else if (tab === 'reports') setSidebar('reports');
+    else setSidebar('courses');
+  };
+
+  const activeCourse = bundle?.course ?? null;
+  const analytics = bundle?.analytics ?? null;
+  const gradeRevisions = bundle?.gradeRevisions ?? bundle?.revisions ?? [];
+
+  // Resolved linked live sessions + unlinked sessions for dropdown
+  const resolvedLinkedSessions = useMemo(() => {
+    if (!activeCourse) return [];
+    const byId = new Map<string, ClassroomSession>();
+    for (const s of bundle?.linkedLiveSessions ?? []) {
+      byId.set(s.id, s);
+    }
+    for (const s of allTeacherSessions) {
+      if (
+        activeCourse.linkedLiveSessionIds.includes(s.id) ||
+        (s.courseId && s.courseId === activeCourse.id)
+      ) {
+        byId.set(s.id, s);
+      }
+    }
+    return Array.from(byId.values());
+  }, [activeCourse, bundle?.linkedLiveSessions, allTeacherSessions]);
+
+  const unlinkedSessions = useMemo(() => {
+    if (!activeCourse) return [];
+    const linkedIds = new Set([
+      ...activeCourse.linkedLiveSessionIds,
+      ...resolvedLinkedSessions.map((s) => s.id),
+    ]);
+    return allTeacherSessions.filter((s) => !linkedIds.has(s.id));
+  }, [activeCourse, resolvedLinkedSessions, allTeacherSessions]);
+
+  useEffect(() => {
+    if (unlinkedSessions.length > 0) {
+      if (!sessionToLinkId || !unlinkedSessions.some((s) => s.id === sessionToLinkId)) {
+        setSessionToLinkId(unlinkedSessions[0].id);
+      }
+    } else {
+      setSessionToLinkId('');
+    }
+  }, [unlinkedSessions, sessionToLinkId]);
+
+  const handleLinkExistingSession = async () => {
+    if (!activeCourse || !sessionToLinkId) return;
+    setLinkingSession(true);
+    setLiveQuizFeedback(null);
+    try {
+      const headers = await getTeacherAuthHeaders();
+      const res = await fetch(`/api/academic/courses/${activeCourse.id}/live-sessions`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: sessionToLinkId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not link live session.');
+      setLiveQuizFeedback({
+        tone: 'ok',
+        text: 'Linked live diagnostic session to this workspace.',
+      });
+      await loadCourseBundle(activeCourse.id, { silent: true });
+      await loadTeacherLiveSessions();
+    } catch (err) {
+      setLiveQuizFeedback({
+        tone: 'err',
+        text: err instanceof Error ? err.message : 'Unable to link live session.',
+      });
+    } finally {
+      setLinkingSession(false);
+    }
+  };
+
   // =========================================================================
-  // UNAUTHENTICATED PROFESSOR SIGN-IN GATE
+  // UNAUTHENTICATED EDUCATOR SIGN-IN GATE
   // =========================================================================
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950">
         <TopNav />
         <div className="mx-auto max-w-md px-6 py-24 text-center text-sm text-slate-500">
-          Initializing Professor Workspace…
+          Initializing Academic Workspace…
         </div>
       </div>
     );
@@ -266,32 +418,32 @@ export function ProfessorPortalPage() {
           <div className="grid gap-8 lg:grid-cols-5 items-start">
             <div className="lg:col-span-3">
               <StaffSignInCard
-                heading="Professor Academic Workspace"
-                description="Sign in with the institutional email and password issued by your university or school IT department to manage syllabi, examination alignments, grades, and Course Assessment Reports."
+                heading="Educator Academic Workspace"
+                description="Sign in with the institutional email and password issued by your university or school IT department to manage syllabi & curriculum plans, assessment alignments, grades, live quizzes, and Outcome Reports."
               />
             </div>
 
             <div className="lg:col-span-2 flex flex-col justify-between rounded-2xl border border-indigo-200 bg-indigo-950 p-6 text-white">
               <div>
                 <span className="inline-block rounded-md bg-teal-500/20 px-2.5 py-1 text-[11px] font-semibold text-teal-300">
-                  Course Workflow
+                  University &amp; K-12 Ready
                 </span>
-                <h2 className="mt-3 text-lg font-bold">Built for Real Academic Courses</h2>
+                <h2 className="mt-3 text-lg font-bold">Built for Real Courses &amp; Classes</h2>
                 <p className="mt-1 text-xs text-indigo-200">
-                  Set up your course workspace in minutes and track student outcome mastery all semester.
+                  Set up your course or class workspace in minutes and track student outcome mastery all term.
                 </p>
                 <ul className="mt-4 space-y-2 text-xs text-indigo-100">
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    Import PDF or DOCX syllabi with verbatim CLO, PLO, and weekly schedule extraction
+                    Import PDF or DOCX syllabi &amp; curriculum plans with verbatim outcomes and weekly schedules
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    Import student rosters via Excel or CSV and align paper exams to course outcomes
+                    Import student rosters via Excel or CSV and align exams, homework, or rubrics to outcomes
                   </li>
                   <li className="flex items-start gap-2">
                     <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-teal-400" />
-                    Track reassessment gains, run live diagnostic quizzes, and export Course Reports
+                    Track reassessment gains, launch course-linked live quizzes, and export Assessment Reports
                   </li>
                 </ul>
               </div>
@@ -320,15 +472,160 @@ export function ProfessorPortalPage() {
   }
 
   // =========================================================================
-  // AUTHENTICATED PROFESSOR WORKSPACE SHELL
+  // AUTHENTICATED EDUCATOR WORKSPACE SHELL
   // =========================================================================
-  const activeCourse = bundle?.course ?? null;
-  const analytics = bundle?.analytics ?? null;
   const activeSyllabusVer = activeCourse?.syllabusVersions.find(
     (v) => v.version === activeCourse.activeSyllabusVersion
   );
   const unresolvedInconsistencies =
     activeSyllabusVer?.inconsistencies.filter((i) => !i.resolved).length ?? 0;
+
+  const sidebarItems = [
+    ['overview', 'Overview', LayoutDashboard],
+    ['courses', `My ${activeTerms.coursePlural}`, BookOpen],
+    ['students', 'Students', Users],
+    ['assessments', 'Assessments', ClipboardList],
+    ['live_quizzes', 'Live Quizzes', Radio],
+    [
+      'outcomes',
+      activeTerms.institutionType === 'school' ? 'Learning Objectives' : 'Learning Outcomes',
+      Target,
+    ],
+    ['reports', 'Reports', BarChart3],
+    ['settings', 'Settings & Brand Kit', Settings],
+  ] as const;
+
+  const renderSidebarContent = () => (
+    <>
+      {/* Course Switcher */}
+      <div className="mb-4">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Active {activeTerms.courseSingular}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setMobileNavOpen(false);
+              setShowCreateModal(true);
+            }}
+            className="inline-flex items-center gap-1 rounded-md bg-indigo-950 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
+          >
+            <Plus className="h-3 w-3" /> New
+          </button>
+        </div>
+        {courses.length > 0 && (
+          <select
+            value={selectedCourseId}
+            onChange={(e) => {
+              setSelectedCourseId(e.target.value);
+              setMobileNavOpen(false);
+              if (sidebar === 'settings' || sidebar === 'overview') setSidebar('courses');
+            }}
+            aria-label={`Select active ${activeTerms.courseSingular.toLowerCase()}`}
+            className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {[c.courseCode, c.academicTerm].filter(Boolean).join(' · ')}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+
+      <nav aria-label="Workspace navigation" className="space-y-1 flex-1">
+        {sidebarItems.map(([id, label, Icon]) => {
+          const active = sidebar === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleSidebarSelect(id)}
+              className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition cursor-pointer ${
+                active
+                  ? 'bg-indigo-50 text-indigo-950 dark:bg-indigo-950/60 dark:text-indigo-200'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-teal-600 dark:text-teal-400' : ''}`} />
+              <span className="truncate">{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Educator Identity Footer */}
+      <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
+        <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+          {teacherDisplayName}
+        </div>
+        <div className="truncate text-[11px] text-slate-500">
+          {staffIdentity?.institutionName || `Authenticated ${activeTerms.educatorSingular}`}
+        </div>
+        <button
+          type="button"
+          onClick={() => void signOutAll()}
+          className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-rose-600 dark:text-slate-400 cursor-pointer"
+        >
+          <LogOut className="h-3.5 w-3.5" /> Sign Out
+        </button>
+      </div>
+    </>
+  );
+
+  const renderCollaboratorsPanel = (course: CourseRecord) => {
+    const collabs = course.collaborators ?? [];
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500 flex items-center gap-1.5">
+            <UserCheck className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+            Co-Teachers &amp; TAs ({collabs.length})
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            Owner: <strong className="text-slate-800 dark:text-slate-200">{course.ownerName}</strong>
+          </span>
+        </div>
+        {collabs.length === 0 ? (
+          <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+            No co-teachers or teaching assistants assigned yet. Institution IT Administrators can
+            assign <code className="font-mono text-[11px]">co_teacher</code> or{' '}
+            <code className="font-mono text-[11px]">ta_grader</code> collaborators in{' '}
+            <code className="font-mono text-[11px]">/admin</code>.
+          </p>
+        ) : (
+          <ul className="mt-2.5 divide-y divide-slate-100 dark:divide-slate-800 text-xs">
+            {collabs.map((col) => (
+              <li
+                key={col.staffId}
+                className="py-2 flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="font-semibold text-slate-900 dark:text-white truncate">
+                    {col.fullName}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">{col.email}</div>
+                </div>
+                <span
+                  className={`shrink-0 rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                    col.role === 'co_teacher'
+                      ? 'bg-indigo-50 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
+                  }`}
+                >
+                  {col.role === 'co_teacher' ? 'Co-Teacher' : 'TA / Grader'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  };
+
+  const isInitialBundleLoad =
+    !bundle && (loadingCourses || loadingBundle) && Boolean(selectedCourseId || loadingCourses);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -336,93 +633,89 @@ export function ProfessorPortalPage() {
         <TopNav />
       </div>
 
-      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
-        {/* Left Navigation Sidebar */}
-        <aside className="no-print w-full shrink-0 border-b border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 lg:min-h-[calc(100vh-4rem)] lg:w-64 lg:border-b-0 lg:border-r">
-          {/* Course Switcher */}
-          <div className="mb-4">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                Active Course
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowCreateModal(true)}
-                className="inline-flex items-center gap-1 rounded-md bg-indigo-950 px-2 py-1 text-[11px] font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
-              >
-                <Plus className="h-3 w-3" /> New
-              </button>
-            </div>
+      {/* Compact Mobile Top Bar (< lg) — keeps workspace content immediately above the fold on 375x812 */}
+      <div className="no-print lg:hidden sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-slate-200 bg-white/95 backdrop-blur px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="flex items-center gap-2 min-w-0 flex-1">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((v) => !v)}
+            aria-expanded={mobileNavOpen}
+            aria-label="Open workspace navigation"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 p-1.5 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+          >
+            {mobileNavOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
+          {courses.length > 0 ? (
             <select
               value={selectedCourseId}
               onChange={(e) => {
                 setSelectedCourseId(e.target.value);
-                if (sidebar === 'settings') setSidebar('courses');
+                if (sidebar === 'settings' || sidebar === 'overview') setSidebar('courses');
               }}
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              aria-label={`Active ${activeTerms.courseSingular}`}
+              className="min-w-0 flex-1 truncate rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             >
               {courses.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.courseCode} · {c.academicTerm}
+                  {[c.courseCode, c.academicTerm].filter(Boolean).join(' · ')}
                 </option>
               ))}
             </select>
-          </div>
+          ) : (
+            <span className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {activeTerms.educatorPortalTitle}
+            </span>
+          )}
+        </div>
 
-          <nav className="space-y-1">
-            {(
-              [
-                ['overview', 'Overview', LayoutDashboard],
-                ['courses', 'My Courses', BookOpen],
-                ['students', 'Students', Users],
-                ['assessments', 'Assessments', ClipboardList],
-                ['live_quizzes', 'Live Quizzes', Radio],
-                ['outcomes', 'Learning Outcomes', Target],
-                ['reports', 'Reports', BarChart3],
-                ['settings', 'Settings & Brand Kit', Settings],
-              ] as const
-            ).map(([id, label, Icon]) => {
-              const active = sidebar === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => handleSidebarSelect(id)}
-                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium transition ${
-                    active
-                      ? 'bg-indigo-50 text-indigo-950 dark:bg-indigo-950/60 dark:text-indigo-200'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <Icon className={`h-4 w-4 ${active ? 'text-teal-600 dark:text-teal-400' : ''}`} />
-                  {label}
-                </button>
-              );
-            })}
-          </nav>
+        <button
+          type="button"
+          onClick={() => setShowCreateModal(true)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-950 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
+        >
+          <Plus className="h-3.5 w-3.5" /> New
+        </button>
+      </div>
 
-          {/* Professor Identity Footer */}
-          <div className="mt-6 border-t border-slate-200 pt-4 dark:border-slate-800">
-            <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-              {teacherDisplayName}
+      {/* Collapsible Mobile Navigation Drawer */}
+      {mobileNavOpen && (
+        <div className="no-print fixed inset-0 z-40 flex lg:hidden" role="dialog" aria-modal="true">
+          <div
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 flex w-72 max-w-[85vw] flex-col bg-white p-4 shadow-2xl dark:bg-slate-900 overflow-y-auto">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2.5 dark:border-slate-800">
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-950 dark:text-indigo-300">
+                Workspace Menu
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileNavOpen(false)}
+                aria-label="Close navigation menu"
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <div className="truncate text-[11px] text-slate-500">
-              {staffIdentity?.institutionName || 'Authenticated Professor'}
-            </div>
-            <button
-              type="button"
-              onClick={() => void signOutAll()}
-              className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-rose-600 dark:text-slate-400"
-            >
-              <LogOut className="h-3.5 w-3.5" /> Sign Out
-            </button>
-          </div>
+            {renderSidebarContent()}
+          </aside>
+        </div>
+      )}
+
+      <div className="mx-auto flex max-w-[1440px] flex-col lg:flex-row">
+        {/* Desktop Left Navigation Sidebar (lg+) */}
+        <aside className="no-print hidden lg:flex lg:flex-col w-64 shrink-0 border-r border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 min-h-[calc(100vh-4rem)]">
+          {renderSidebarContent()}
         </aside>
 
         {/* Main Workspace Canvas */}
         <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
           {loadError && (
-            <div className="no-print mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+            <div
+              role="alert"
+              className="no-print mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+            >
               {loadError}
             </div>
           )}
@@ -432,23 +725,26 @@ export function ProfessorPortalPage() {
             <div className="space-y-6">
               <div>
                 <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-                  Workspace Settings & ConceptLens Brand Kit
+                  Workspace Settings &amp; ConceptLens Brand Kit
                 </h1>
                 <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                  Manage display preferences, language, and download vector ConceptLens logo assets.
+                  Manage display preferences, interface language (EN / FR / AR), collaborators, and brand assets.
                 </p>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Appearance & Interface Language
+                    Appearance &amp; Interface Language
                   </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Switch theme or select English, Français, or العربية (RTL).
+                  </p>
                   <div className="mt-4 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       onClick={toggleTheme}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium dark:border-slate-700"
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-medium dark:border-slate-700 cursor-pointer"
                     >
                       {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                       Switch to {theme === 'dark' ? 'Light' : 'Dark'} Mode
@@ -461,7 +757,7 @@ export function ProfessorPortalPage() {
                           key={loc}
                           type="button"
                           onClick={() => setLocale(loc)}
-                          className={`rounded px-2 py-0.5 font-semibold uppercase ${
+                          className={`rounded px-2 py-0.5 font-semibold uppercase cursor-pointer ${
                             locale === loc
                               ? 'bg-indigo-950 text-white dark:bg-indigo-600'
                               : 'text-slate-600 dark:text-slate-400'
@@ -476,103 +772,121 @@ export function ProfessorPortalPage() {
 
                 <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Institutional LMS Coexistence & Privacy
+                    Institutional LMS Coexistence &amp; Privacy
                   </h2>
                   <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                    ConceptLens operates alongside institutional LMS platforms (such as Moodle) via clean
-                    Excel/CSV import/export and an SSO-ready student identity provider abstraction. Draft
-                    grades, private examinations, and peer performance are strictly isolated from students.
+                    ConceptLens operates alongside institutional LMS platforms (such as Moodle or Google Classroom) via
+                    Excel/CSV import/export and an SSO-ready identity abstraction. Draft grades, private exams, and peer
+                    performance are strictly isolated from students.
                   </p>
                 </div>
               </div>
+
+              {activeCourse && renderCollaboratorsPanel(activeCourse)}
 
               <BrandAssetsPanel />
             </div>
           )}
 
-          {/* PROFESSOR PORTFOLIO OVERVIEW (across courses) */}
+          {/* EDUCATOR PORTFOLIO OVERVIEW (across courses/classes) */}
           {sidebar === 'overview' && (
             <div className="space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-                    Professor Overview
+                    {staffTerms.educatorSingular} Overview
                   </h1>
                   <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-                    Active semester courses, learning outcome progress, and quick academic actions.
+                    Active {staffTerms.coursePlural.toLowerCase()}, outcome mastery progress, and quick academic actions.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
-                  Create New Course
+                  Create New {staffTerms.courseSingular}
                 </button>
               </div>
 
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {courses.map((c) => (
-                  <div
-                    key={c.id}
-                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded bg-indigo-950 px-2 py-0.5 text-xs font-bold text-white dark:bg-indigo-600">
-                          {c.courseCode}
-                        </span>
-                      </div>
-                      <h3 className="mt-2.5 text-base font-bold text-slate-900 dark:text-white">
-                        {c.courseTitle}
-                      </h3>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {c.institutionName} · {c.academicTerm} · {c.section}
-                      </p>
-                      <div className="mt-4 flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
-                        <span>{c.activeStudentCount} active students</span>
-                        <span>{c.cloCount} CLOs</span>
-                        <span>
-                          Wk {c.currentWeek}/{c.totalWeeks}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedCourseId(c.id);
-                        setSidebar('courses');
-                        setCourseTab('overview');
-                      }}
-                      className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-300"
+                {courses.map((c) => {
+                  const cTerms = getInstitutionTerminology(
+                    c.institutionType || staffIdentity?.institutionType
+                  );
+                  const cardMeta = [c.institutionName, c.academicTerm, c.section, c.gradeLevel]
+                    .filter((s) => Boolean(s && String(s).trim()))
+                    .join(' · ');
+                  return (
+                    <div
+                      key={c.id}
+                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-5 shadow-xs transition hover:border-indigo-300 dark:border-slate-800 dark:bg-slate-900"
                     >
-                      Open Course Workspace <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+                      <div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded bg-indigo-950 px-2 py-0.5 text-xs font-bold text-white dark:bg-indigo-600">
+                            {c.courseCode}
+                          </span>
+                          {c.institutionType === 'school' && (
+                            <span className="rounded bg-teal-50 dark:bg-teal-950/60 px-2 py-0.5 text-[10px] font-semibold text-teal-800 dark:text-teal-300">
+                              K-12 Class
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="mt-2.5 text-base font-bold text-slate-900 dark:text-white">
+                          {c.courseTitle}
+                        </h3>
+                        {cardMeta && <p className="mt-0.5 text-xs text-slate-500">{cardMeta}</p>}
+                        <div className="mt-4 flex items-center gap-4 text-xs text-slate-600 dark:text-slate-400">
+                          <span>{c.activeStudentCount} active students</span>
+                          <span>
+                            {c.cloCount} {cTerms.outcomeCodePrefix}s
+                          </span>
+                          <span>
+                            Wk {c.currentWeek}/{c.totalWeeks}
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCourseId(c.id);
+                          setSidebar('courses');
+                          setCourseTab('overview');
+                        }}
+                        className="mt-4 inline-flex items-center gap-1.5 text-xs font-semibold text-teal-700 hover:text-teal-800 dark:text-teal-300 cursor-pointer"
+                      >
+                        Open {cTerms.courseSingular} Workspace <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          {/* COURSE WORKSPACE (with 8 Course Tabs) */}
+          {/* COURSE / CLASS WORKSPACE */}
           {sidebar !== 'settings' && sidebar !== 'overview' && (
             <>
-              {loadingCourses || loadingBundle || !bundle || !activeCourse || !analytics ? (
+              {isInitialBundleLoad || !bundle || !activeCourse || !analytics ? (
                 <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900">
                   {loadingCourses || loadingBundle ? (
-                    'Loading course workspace…'
+                    `Loading ${activeTerms.courseSingular.toLowerCase()} workspace…`
                   ) : (
                     <div className="space-y-4">
-                      <p>No course selected yet. Create your first course to get started.</p>
+                      <p>
+                        No {activeTerms.courseSingular.toLowerCase()} selected yet. Create your first{' '}
+                        {activeTerms.courseSingular.toLowerCase()} to get started.
+                      </p>
                       <button
                         type="button"
                         onClick={() => setShowCreateModal(true)}
-                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
+                        className="inline-flex items-center gap-2 rounded-xl bg-indigo-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
                       >
                         <Plus className="h-4 w-4" />
-                        Create Your First Course
+                        Create Your First {activeTerms.courseSingular}
                       </button>
                     </div>
                   )}
@@ -587,48 +901,71 @@ export function ProfessorPortalPage() {
                           {activeCourse.courseCode}
                         </span>
                         <span className="text-xs font-medium text-slate-500">
-                          {activeCourse.academicTerm} · {activeCourse.section} · Week{' '}
-                          {activeCourse.currentWeek} of {activeCourse.totalWeeks}
+                          {[
+                            activeCourse.academicTerm,
+                            activeCourse.section,
+                            activeCourse.gradeLevel,
+                            `Week ${activeCourse.currentWeek} of ${activeCourse.totalWeeks}`,
+                          ]
+                            .filter((s) => Boolean(s && String(s).trim()))
+                            .join(' · ')}
                         </span>
                       </div>
                       <h1 className="mt-1.5 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
                         {activeCourse.courseTitle}
                       </h1>
                       <p className="text-xs text-slate-500">
-                        {activeCourse.institutionName} · {activeCourse.faculty} · {activeCourse.programme}
+                        {[
+                          activeCourse.institutionName,
+                          activeCourse.faculty,
+                          activeCourse.department,
+                          activeCourse.programme,
+                        ]
+                          .filter((s) => Boolean(s && String(s).trim()))
+                          .join(' · ')}
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => void loadCourseBundle(activeCourse.id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                        onClick={() => void loadCourseBundle(activeCourse.id, { silent: true })}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
                       >
                         <RefreshCw className="h-3.5 w-3.5" /> Refresh
                       </button>
                       <button
                         type="button"
-                        onClick={() => setCourseTab('reports')}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-600"
+                        onClick={() => handleCourseTabSelect('reports')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-600 cursor-pointer"
                       >
-                        <BarChart3 className="h-3.5 w-3.5" /> Course Report
+                        <BarChart3 className="h-3.5 w-3.5" /> {activeTerms.courseSingular} Report
                       </button>
                     </div>
                   </div>
 
-                  {/* 8 Course Workspace Tabs */}
+                  {/* 9 Course Workspace Tabs */}
                   <div className="no-print flex gap-1 overflow-x-auto border-b border-slate-200 dark:border-slate-800">
                     {(
                       [
                         ['overview', 'Overview', LayoutDashboard],
-                        ['syllabus', 'Syllabus', FileText],
+                        [
+                          'syllabus',
+                          activeTerms.institutionType === 'school' ? 'Curriculum Plan' : 'Syllabus',
+                          FileText,
+                        ],
                         ['students', 'Students', Users],
                         ['progress', 'Teaching Progress', Calendar],
                         ['assessments', 'Assessments', ClipboardList],
                         ['bank', 'Exercise Bank', BookOpen],
                         ['live_quizzes', 'Live Quizzes', Radio],
-                        ['outcomes', 'Learning Outcomes', Target],
+                        [
+                          'outcomes',
+                          activeTerms.institutionType === 'school'
+                            ? 'Learning Objectives'
+                            : 'Learning Outcomes',
+                          Target,
+                        ],
                         ['reports', 'Reports', BarChart3],
                       ] as const
                     ).map(([id, label, Icon]) => {
@@ -637,8 +974,8 @@ export function ProfessorPortalPage() {
                         <button
                           key={id}
                           type="button"
-                          onClick={() => setCourseTab(id)}
-                          className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition ${
+                          onClick={() => handleCourseTabSelect(id)}
+                          className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-3.5 py-2.5 text-xs font-semibold transition cursor-pointer ${
                             active
                               ? 'border-teal-600 text-indigo-950 dark:border-teal-400 dark:text-white'
                               : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -651,10 +988,9 @@ export function ProfessorPortalPage() {
                     })}
                   </div>
 
-                  {/* TAB 1: COURSE OVERVIEW */}
+                  {/* TAB 1: COURSE / CLASS OVERVIEW */}
                   {courseTab === 'overview' && (
                     <div className="space-y-6">
-
                       {/* KPI Pulse Strip */}
                       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
                         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
@@ -676,12 +1012,14 @@ export function ProfessorPortalPage() {
                             {analytics.scheduledChaptersByCurrentWeek}
                           </div>
                           <div className="mt-0.5 text-xs text-slate-500">
-                            {analytics.completedChaptersTotal} of {analytics.totalChapters} total chapters
+                            {analytics.completedChaptersTotal} of {analytics.totalChapters} total units
                           </div>
                         </div>
 
                         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                          <div className="text-xs font-medium text-slate-500">CLOs With Evidence</div>
+                          <div className="text-xs font-medium text-slate-500">
+                            {activeTerms.outcomeCodePrefix}s With Evidence
+                          </div>
                           <div className="mt-1 text-2xl font-bold tabular-nums">
                             {
                               analytics.cloSummaries.filter((c) => c.studentsWithValidEvidence > 0)
@@ -710,7 +1048,7 @@ export function ProfessorPortalPage() {
                                 (c) => c.statusCode === 'improvement_observed'
                               ).length
                             }{' '}
-                            CLO
+                            {activeTerms.outcomeCodePrefix}
                           </div>
                           <div className="mt-0.5 text-xs text-slate-500">
                             Measurable cohort improvement observed
@@ -718,48 +1056,53 @@ export function ProfessorPortalPage() {
                         </div>
                       </div>
 
-                      {/* Flagged Syllabus Inconsistencies + Quick Actions */}
+                      {/* Outcomes Snapshot + Quick Actions + Co-Teachers */}
                       <div className="grid gap-6 lg:grid-cols-3">
-                        <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-                          <div className="flex items-center justify-between gap-2">
-                            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                              Learning Outcomes Snapshot
-                            </h2>
-                            <button
-                              type="button"
-                              onClick={() => setCourseTab('outcomes')}
-                              className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-300"
-                            >
-                              Full Outcome Dashboard →
-                            </button>
-                          </div>
-                          <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
-                            {analytics.cloSummaries.map((c) => (
-                              <div
-                                key={c.cloId}
-                                className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                        <div className="lg:col-span-2 space-y-6">
+                          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                            <div className="flex items-center justify-between gap-2">
+                              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                                {activeTerms.outcomePlural} Snapshot
+                              </h2>
+                              <button
+                                type="button"
+                                onClick={() => handleCourseTabSelect('outcomes')}
+                                className="text-xs font-semibold text-teal-700 hover:underline dark:text-teal-300 cursor-pointer"
                               >
-                                <div className="min-w-0 flex-1">
-                                  <span className="font-bold text-indigo-950 dark:text-indigo-300">
-                                    {c.cloCode}
-                                  </span>
-                                  <span className="ml-2 text-slate-700 dark:text-slate-300">
-                                    {c.shortDescription}
-                                  </span>
+                                Full Outcome Dashboard →
+                              </button>
+                            </div>
+                            <div className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+                              {analytics.cloSummaries.map((c) => (
+                                <div
+                                  key={c.cloId}
+                                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    <span className="font-bold text-indigo-950 dark:text-indigo-300">
+                                      {c.cloCode}
+                                    </span>
+                                    <span className="ml-2 text-slate-700 dark:text-slate-300">
+                                      {c.shortDescription}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-3">
+                                    <span className="tabular-nums font-semibold">
+                                      {c.latestCohortAttainmentPercent !== null
+                                        ? `${Math.round(c.latestCohortAttainmentPercent)}%`
+                                        : '—'}
+                                    </span>
+                                    <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                      {c.statusLabel}
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="flex items-center gap-3">
-                                  <span className="tabular-nums font-semibold">
-                                    {c.latestCohortAttainmentPercent !== null
-                                      ? `${Math.round(c.latestCohortAttainmentPercent)}%`
-                                      : '—'}
-                                  </span>
-                                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                                    {c.statusLabel}
-                                  </span>
-                                </div>
-                              </div>
-                            ))}
+                              ))}
+                            </div>
                           </div>
+
+                          {/* Co-Teachers & TAs Panel */}
+                          {renderCollaboratorsPanel(activeCourse)}
                         </div>
 
                         <div className="space-y-4">
@@ -767,18 +1110,18 @@ export function ProfessorPortalPage() {
                             <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-800/60 dark:bg-amber-950/30">
                               <div className="flex items-center gap-2 text-xs font-bold text-amber-950 dark:text-amber-200">
                                 <AlertTriangle className="h-4 w-4 text-amber-600" />
-                                {unresolvedInconsistencies} Syllabus Inconsistencies Flagged
+                                {unresolvedInconsistencies} {activeTerms.syllabusLabel} Inconsistencies Flagged
                               </div>
                               <p className="mt-1 text-xs text-amber-900/90 dark:text-amber-300">
                                 ConceptLens never silently guesses ambiguous weights or schedule dates.
-                                Review and confirm them in the Syllabus tab.
+                                Review and confirm them in the {activeTerms.syllabusLabel} tab.
                               </p>
                               <button
                                 type="button"
-                                onClick={() => setCourseTab('syllabus')}
-                                className="mt-2.5 text-xs font-semibold text-amber-950 underline dark:text-amber-200"
+                                onClick={() => handleCourseTabSelect('syllabus')}
+                                className="mt-2.5 text-xs font-semibold text-amber-950 underline dark:text-amber-200 cursor-pointer"
                               >
-                                Review Syllabus Warnings →
+                                Review Warnings →
                               </button>
                             </div>
                           )}
@@ -790,34 +1133,34 @@ export function ProfessorPortalPage() {
                             <div className="mt-3 space-y-2">
                               <button
                                 type="button"
-                                onClick={() => setCourseTab('assessments')}
-                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                                onClick={() => handleCourseTabSelect('assessments')}
+                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
                               >
-                                <span>Upload Exam / Enter Exercise Grades</span>
+                                <span>Manage Assessments &amp; Enter Grades</span>
                                 <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setCourseTab('students')}
-                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                                onClick={() => handleCourseTabSelect('students')}
+                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
                               >
                                 <span>Import Student Roster (.xlsx / .csv)</span>
                                 <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setCourseTab('live_quizzes')}
-                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                                onClick={() => handleCourseTabSelect('live_quizzes')}
+                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
                               >
-                                <span>Run Live Formative Diagnostic Quiz</span>
+                                <span>Launch Live Quiz for {activeCourse.courseCode}</span>
                                 <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                               </button>
                               <button
                                 type="button"
-                                onClick={() => setCourseTab('reports')}
-                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+                                onClick={() => handleCourseTabSelect('reports')}
+                                className="flex w-full items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800 cursor-pointer"
                               >
-                                <span>Generate Visual Course Report</span>
+                                <span>Generate Visual {activeTerms.courseSingular} Report</span>
                                 <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
                               </button>
                             </div>
@@ -826,11 +1169,14 @@ export function ProfessorPortalPage() {
                           {/* Recent Audit Trail */}
                           <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                             <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                              Recent Course Audit Log
+                              Recent Audit Log
                             </h3>
                             <ul className="mt-2.5 space-y-2 text-[11px] text-slate-600 dark:text-slate-400">
                               {bundle.auditLogs.slice(0, 5).map((log) => (
-                                <li key={log.id} className="border-l-2 border-indigo-200 pl-2.5 dark:border-indigo-800">
+                                <li
+                                  key={log.id}
+                                  className="border-l-2 border-indigo-200 pl-2.5 dark:border-indigo-800"
+                                >
                                   <div className="font-medium text-slate-800 dark:text-slate-200">
                                     {log.summary}
                                   </div>
@@ -846,7 +1192,7 @@ export function ProfessorPortalPage() {
                     </div>
                   )}
 
-                  {/* TAB 2: SYLLABUS */}
+                  {/* TAB 2: SYLLABUS / CURRICULUM PLAN */}
                   {courseTab === 'syllabus' && (
                     <SyllabusTab course={activeCourse} onUpdateCourse={handleUpdateCourse} />
                   )}
@@ -859,7 +1205,7 @@ export function ProfessorPortalPage() {
                       students={bundle.students}
                       analytics={analytics}
                       getAuthHeaders={getTeacherAuthHeaders}
-                      onRefresh={() => loadCourseBundle(activeCourse.id)}
+                      onRefresh={() => loadCourseBundle(activeCourse.id, { silent: true })}
                     />
                   )}
 
@@ -884,71 +1230,187 @@ export function ProfessorPortalPage() {
                       rubrics={bundle.rubrics}
                       rubricEvaluations={bundle.rubricEvaluations}
                       gradeImports={bundle.gradeImports}
+                      gradeRevisions={gradeRevisions}
                       getAuthHeaders={getTeacherAuthHeaders}
-                      onRefresh={() => loadCourseBundle(activeCourse.id)}
+                      onRefresh={() => loadCourseBundle(activeCourse.id, { silent: true })}
                     />
                   )}
 
-                  {/* TAB 6: LIVE DIAGNOSTIC QUIZZES (PRESERVED & COURSE-LINKED) */}
+                  {/* TAB 6: LIVE DIAGNOSTIC QUIZZES (UNIFIED & COURSE-LINKED) */}
                   {courseTab === 'live_quizzes' && (
                     <div className="space-y-5">
                       <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4 text-xs text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-100">
-                        <strong>Formative Classroom Diagnostics (Strictly Separated from Official Grades):</strong>{' '}
-                        Live diagnostic quizzes check real-time conceptual understanding during lectures via
-                        6-character join codes and QR projection. By policy default, formative quiz responses
-                        never alter summative paper examination CLO attainment calculations.
+                        <strong>Formative Classroom Diagnostics (Separated from Official Grades by Default):</strong>{' '}
+                        Live diagnostic quizzes check real-time conceptual understanding during class via
+                        6-character join codes and QR projection. Unless explicitly enabled in Attainment Policy,
+                        formative quiz responses never alter summative {activeTerms.outcomeCodePrefix} attainment calculations.
                       </div>
 
-                      <div className="grid gap-4 md:grid-cols-2">
-                        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
-                            <Radio className="h-5 w-5" />
+                      {liveQuizFeedback && (
+                        <div
+                          role={liveQuizFeedback.tone === 'err' ? 'alert' : 'status'}
+                          className={`rounded-xl border px-4 py-3 text-xs ${
+                            liveQuizFeedback.tone === 'ok'
+                              ? 'border-teal-200 bg-teal-50 text-teal-800 dark:border-teal-800 dark:bg-teal-950/40 dark:text-teal-200'
+                              : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200'
+                          }`}
+                        >
+                          {liveQuizFeedback.text}
+                        </div>
+                      )}
+
+                      <div className="grid gap-4 lg:grid-cols-12">
+                        {/* Launch Live Quiz Card */}
+                        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 flex flex-col justify-between space-y-4">
+                          <div>
+                            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950/60 dark:text-teal-300">
+                              <Radio className="h-5 w-5" />
+                            </div>
+                            <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
+                              Live Diagnostic Quiz Studio
+                            </h3>
+                            <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                              Launch a live classroom check pre-filled with {activeCourse.courseCode}{' '}
+                              details and {activeTerms.outcomeCodePrefix}s, generate a 6-character join code &amp; QR screen,
+                              and inspect misconception telemetry in real time.
+                            </p>
                           </div>
-                          <h3 className="mt-3 text-base font-bold text-slate-900 dark:text-white">
-                            Open Live Diagnostic Quiz Studio
-                          </h3>
-                          <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-                            Create custom diagnostic questions, generate classroom join codes, project
-                            live misconception telemetry, and guide students through instant peer discussion.
-                          </p>
-                          <div className="mt-4 flex flex-wrap gap-2">
+
+                          <div className="space-y-3">
                             <button
                               type="button"
-                              onClick={() => navigate('/live-studio')}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600"
+                              onClick={() =>
+                                navigate(
+                                  `/live-studio?courseId=${encodeURIComponent(activeCourse.id)}`
+                                )
+                              }
+                              className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-900 dark:bg-indigo-600 cursor-pointer"
                             >
-                              Open Live Quiz Studio <ArrowRight className="h-3.5 w-3.5" />
+                              Launch Live Quiz for {activeCourse.courseCode}{' '}
+                              <ArrowRight className="h-3.5 w-3.5" />
                             </button>
+
+                            {/* Link an existing unlinked session */}
+                            {unlinkedSessions.length > 0 && (
+                              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                                <label className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                                  Link Existing Unlinked Session
+                                </label>
+                                <div className="flex items-center gap-2">
+                                  <select
+                                    value={sessionToLinkId}
+                                    onChange={(e) => setSessionToLinkId(e.target.value)}
+                                    className="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2.5 py-1.5 text-xs"
+                                  >
+                                    {unlinkedSessions.map((s) => (
+                                      <option key={s.id} value={s.id}>
+                                        {s.title} ({s.code})
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    disabled={linkingSession || !sessionToLinkId}
+                                    onClick={() => void handleLinkExistingSession()}
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                                  >
+                                    <Link2 className="h-3.5 w-3.5" />
+                                    {linkingSession ? 'Linking…' : 'Link'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         </div>
 
-                        <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+                        {/* Linked Live Sessions List */}
+                        <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900">
                           <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                            Linked Live Sessions for {activeCourse.courseCode}
+                            Linked Live Sessions for {activeCourse.courseCode} (
+                            {Math.max(
+                              resolvedLinkedSessions.length,
+                              activeCourse.linkedLiveSessionIds.length
+                            )}
+                            )
                           </h3>
-                          {activeCourse.linkedLiveSessionIds.length === 0 ? (
-                            <p className="mt-2 text-xs text-slate-500">
+                          {resolvedLinkedSessions.length === 0 &&
+                          activeCourse.linkedLiveSessionIds.length === 0 ? (
+                            <p className="mt-2 text-xs text-slate-500 leading-relaxed">
                               No live diagnostic sessions have been linked to {activeCourse.courseCode} yet.
-                              Open the Live Quiz Studio to create and run an in-class concept check.
+                              Click <strong>Launch Live Quiz for {activeCourse.courseCode}</strong> to create
+                              an in-class concept check or link an existing session.
                             </p>
                           ) : (
-                            <ul className="mt-3 space-y-2 text-xs">
-                              {activeCourse.linkedLiveSessionIds.map((sid) => (
-                                <li
-                                  key={sid}
-                                  className="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 dark:border-slate-700"
-                                >
-                                  <span className="font-mono text-slate-700 dark:text-slate-300">
-                                    Session {sid}
-                                  </span>
-                                  <Link
-                                    to={`/present/${sid}`}
-                                    className="font-semibold text-teal-700 hover:underline dark:text-teal-300"
-                                  >
-                                    Projector View →
-                                  </Link>
-                                </li>
-                              ))}
+                            <ul className="mt-3 space-y-2.5 text-xs">
+                              {resolvedLinkedSessions.length > 0
+                                ? resolvedLinkedSessions.map((s) => (
+                                    <li
+                                      key={s.id}
+                                      className="rounded-xl border border-slate-200 dark:border-slate-800 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                                    >
+                                      <div className="space-y-1 min-w-0">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                          <span className="font-mono font-bold px-2 py-0.5 rounded bg-indigo-950 text-white dark:bg-indigo-600">
+                                            {s.code}
+                                          </span>
+                                          <span className="rounded bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-700 dark:text-slate-300">
+                                            {s.state}
+                                          </span>
+                                          <span className="text-slate-500">
+                                            {s.questionIds?.length ?? 0} question
+                                            {(s.questionIds?.length ?? 0) === 1 ? '' : 's'}
+                                          </span>
+                                        </div>
+                                        <div className="font-semibold text-sm text-slate-900 dark:text-white truncate">
+                                          {s.title}
+                                        </div>
+                                      </div>
+
+                                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                                        <Link
+                                          to={`/live-studio?courseId=${encodeURIComponent(
+                                            activeCourse.id
+                                          )}&session=${encodeURIComponent(s.id)}&tab=live`}
+                                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-700 hover:bg-indigo-800 px-3 py-1.5 font-semibold text-white"
+                                        >
+                                          Open Controls
+                                        </Link>
+                                        <Link
+                                          to={`/present/${encodeURIComponent(s.id)}`}
+                                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+                                        >
+                                          <Presentation className="h-3.5 w-3.5" />
+                                          Projector View
+                                        </Link>
+                                      </div>
+                                    </li>
+                                  ))
+                                : activeCourse.linkedLiveSessionIds.map((sid) => (
+                                    <li
+                                      key={sid}
+                                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2.5 dark:border-slate-700"
+                                    >
+                                      <span className="font-mono text-slate-700 dark:text-slate-300">
+                                        Session {sid}
+                                      </span>
+                                      <div className="flex items-center gap-3">
+                                        <Link
+                                          to={`/live-studio?courseId=${encodeURIComponent(
+                                            activeCourse.id
+                                          )}&session=${encodeURIComponent(sid)}&tab=live`}
+                                          className="font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+                                        >
+                                          Open Controls →
+                                        </Link>
+                                        <Link
+                                          to={`/present/${encodeURIComponent(sid)}`}
+                                          className="font-semibold text-teal-700 hover:underline dark:text-teal-300"
+                                        >
+                                          Projector View →
+                                        </Link>
+                                      </div>
+                                    </li>
+                                  ))}
                             </ul>
                           )}
                         </div>
@@ -960,11 +1422,11 @@ export function ProfessorPortalPage() {
                     <ExerciseBankTab
                       course={activeCourse}
                       getAuthHeaders={getTeacherAuthHeaders}
-                      onRefresh={() => loadCourseBundle(activeCourse.id)}
+                      onRefresh={() => void loadCourseBundle(activeCourse.id, { silent: true })}
                     />
                   )}
 
-                  {/* TAB 7: LEARNING OUTCOMES */}
+                  {/* TAB 7: LEARNING OUTCOMES / OBJECTIVES */}
                   {courseTab === 'outcomes' && (
                     <LearningOutcomesTab
                       course={activeCourse}
@@ -993,6 +1455,7 @@ export function ProfessorPortalPage() {
       {showCreateModal && (
         <CourseCreatorModal
           defaultInstitutionName={staffIdentity?.institutionName}
+          defaultInstitutionType={activeCourse?.institutionType || staffIdentity?.institutionType}
           onClose={() => setShowCreateModal(false)}
           getAuthHeaders={getTeacherAuthHeaders}
           onCreated={(created) => {

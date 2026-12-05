@@ -1,13 +1,15 @@
 import 'dotenv/config';
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 import { z } from 'zod';
 import { validateDiagnosticQuestion } from './src/lib/misconceptionEngine.ts';
 import {
   addOrUpdateSessionQuestion,
   attachSseClient,
   createSessionRecord,
+  deleteFromQuestionBank,
   findSessionByCode,
   getPublicPresentationAnalytics,
   getPublicSessionState,
@@ -32,11 +34,26 @@ import {
   generateStructuredAssessment,
 } from './server/gemini.ts';
 import { createAcademicRouter } from './server/academicRoutes.ts';
+import {
+  canProfessorMutateCourse,
+  getAcademicStateInternal,
+  linkLiveSessionToCourse,
+  verifyStudentAccountToken,
+} from './server/academicStore.ts';
 import { createAdminRouter } from './server/adminRoutes.ts';
 import {
   resolveOrBootstrapGoogleStaff,
   verifyStaffBearerToken,
 } from './server/rbacStore.ts';
+import {
+  csrfProtectionMiddleware,
+  IS_PROD,
+  isTrustedProxy,
+  parseCookies,
+  rateLimit,
+  securityHeadersMiddleware,
+  SESSION_COOKIE_NAMES,
+} from './server/securityMiddleware.ts';
 import type { DiagnosticQuestion } from './src/types/domain.ts';
 import type { StaffAccountPublic } from './src/types/rbac.ts';
 
@@ -45,37 +62,17 @@ const firebaseConfig = JSON.parse(
 ) as { projectId: string };
 
 const PORT = Number(process.env.PORT || 3000);
-const IS_PROD = process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
 
-// --- Simple In-Memory Rate Limiter (protects AI & write routes) ---
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
-
-function rateLimit(keyPrefix: string, maxRequests: number, windowMs: number) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const key = `${keyPrefix}:${ip}`;
-    const now = Date.now();
-    const bucket = rateBuckets.get(key);
-    if (!bucket || now > bucket.resetAt) {
-      rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-      return next();
-    }
-    if (bucket.count >= maxRequests) {
-      return res.status(429).json({
-        error: 'Too many requests. Please wait a moment before trying again.',
-      });
-    }
-    bucket.count += 1;
-    return next();
-  };
-}
-
-// --- Caller Identity Extraction (Strict Server-Enforced RBAC) ---
+// --- Caller Identity Extraction (Strict Server-Enforced RBAC via Bearer OR HttpOnly Cookie) ---
 interface TeacherAuthContext {
   uid: string;
   displayName?: string;
   institutionId?: string;
   institutionName?: string;
+}
+
+async function verifyGoogleIdToken(idToken: string) {
+  return verifyFirebaseIdToken(idToken, firebaseConfig.projectId);
 }
 
 async function resolveStaffIdentity(
@@ -85,28 +82,42 @@ async function resolveStaffIdentity(
   | { ok: false; status: number; error: string }
 > {
   const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { ok: false, status: 401, error: 'Authentication required.' };
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
+  const bearerToken =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : '';
+  const cookieToken = parseCookies(req)[SESSION_COOKIE_NAMES.staff] || '';
+
+  if (!bearerToken && !cookieToken) {
     return { ok: false, status: 401, error: 'Authentication required.' };
   }
 
-  // 1. Check institutional staff Bearer token (email + password or passcode session)
-  const staffIdentity = verifyStaffBearerToken(token);
-  if (staffIdentity) {
-    return { ok: true, identity: staffIdentity };
+  // 1. Check institutional staff HMAC token (Bearer header or HttpOnly cl_staff_session cookie)
+  if (bearerToken) {
+    const bearerIdentity = verifyStaffBearerToken(bearerToken);
+    if (bearerIdentity) {
+      return { ok: true, identity: bearerIdentity };
+    }
+  }
+  if (cookieToken) {
+    const cookieIdentity = verifyStaffBearerToken(cookieToken);
+    if (cookieIdentity) {
+      return { ok: true, identity: cookieIdentity };
+    }
   }
 
-  // 2. Check Firebase Google ID token — ONLY succeeds if Google email matches an active IT-provisioned staff account (or Platform Owner)
-  const firebaseUser = await verifyFirebaseIdToken(token, firebaseConfig.projectId);
-  if (firebaseUser) {
-    return resolveOrBootstrapGoogleStaff({
-      email: firebaseUser.email,
-      emailVerified: firebaseUser.emailVerified,
-      displayName: firebaseUser.name || firebaseUser.email,
-    });
+  // 2. Check Firebase Google ID token if passed via Authorization: Bearer
+  if (bearerToken) {
+    const firebaseUser = await verifyGoogleIdToken(bearerToken);
+    if (firebaseUser) {
+      const resolved = resolveOrBootstrapGoogleStaff({
+        email: firebaseUser.email,
+        emailVerified: firebaseUser.emailVerified,
+        displayName: firebaseUser.name || firebaseUser.email,
+      });
+      if (!resolved.ok) return resolved;
+      return { ok: true, identity: resolved.identity };
+    }
   }
 
   return { ok: false, status: 401, error: 'Invalid or expired session token.' };
@@ -116,7 +127,6 @@ async function resolveTeacherAuth(req: Request): Promise<TeacherAuthContext | nu
   const resolved = await resolveStaffIdentity(req);
   if (!resolved.ok) return null;
   const { identity } = resolved;
-  // Require temporary password to be changed before accessing professor or classroom APIs
   if (identity.mustChangePassword) return null;
   return {
     uid: identity.id,
@@ -124,6 +134,11 @@ async function resolveTeacherAuth(req: Request): Promise<TeacherAuthContext | nu
     institutionId: identity.institutionId,
     institutionName: identity.institutionName,
   };
+}
+
+function resolveHttpErrorStatus(err: unknown): number {
+  const status = (err as { status?: unknown })?.status;
+  return typeof status === 'number' && status >= 400 && status < 600 ? status : 500;
 }
 
 function requireTeacher(
@@ -141,8 +156,9 @@ function requireTeacher(
       }
       await handler(req, res, teacher);
     } catch (err) {
+      const status = resolveHttpErrorStatus(err);
       const message = err instanceof Error ? err.message : 'Unexpected server error.';
-      res.status(500).json({ error: message });
+      res.status(status).json({ error: message });
     }
   };
 }
@@ -161,6 +177,8 @@ const CreateSessionSchema = z.object({
     'Other',
   ]),
   className: z.string().trim().max(80).optional().default(''),
+  courseId: z.string().trim().max(128).nullable().optional(),
+  requireAuthenticatedJoin: z.boolean().optional().default(false),
   learningObjectives: z.array(z.string().trim().max(240)).max(10).optional().default([]),
   confidenceEnabled: z.boolean().optional().default(true),
   questionIds: z.array(z.string().max(128)).max(50).optional().default([]),
@@ -170,6 +188,9 @@ const JoinSessionSchema = z.object({
   code: z.string().trim().min(4).max(12),
   displayName: z.string().trim().max(40).optional(),
   existingParticipantId: z.string().max(128).optional(),
+  rejoinToken: z.string().max(1024).optional(),
+  studentToken: z.string().max(1024).optional(),
+  studentAccountToken: z.string().max(1024).optional(),
 });
 
 const SubmitResponseSchema = z.object({
@@ -232,10 +253,14 @@ const DiagnosticQuestionSchema = z.object({
   updatedAt: z.string().optional(),
 });
 
-async function startServer() {
+export async function createConceptLensApp() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.set('trust proxy', isTrustedProxy() ? 1 : false);
+
+  app.use(securityHeadersMiddleware);
   app.use(express.json({ limit: '1mb' }));
+  app.use(csrfProtectionMiddleware);
 
   // --- Health & Metadata ---
   app.get('/api/health', (_req, res) => {
@@ -249,10 +274,24 @@ async function startServer() {
   });
 
   // --- Multi-Tenant Institutional RBAC, Staff Login & IT Admin Console Routes ---
-  app.use('/api', createAdminRouter({ resolveStaffIdentity, rateLimit }));
+  app.use(
+    '/api',
+    createAdminRouter({
+      resolveStaffIdentity,
+      verifyGoogleIdToken,
+      rateLimit,
+    })
+  );
 
-  // --- Course-Centric Academic Intelligence, Auth, Excel & Student Portal Routes ---
-  app.use('/api', createAcademicRouter({ resolveTeacherAuth, rateLimit }));
+  // --- Course-Centric Academic Intelligence, Auth, Excel & Student/Parent Portal Routes ---
+  app.use(
+    '/api',
+    createAcademicRouter({
+      resolveTeacherAuth,
+      verifyGoogleIdToken,
+      rateLimit,
+    })
+  );
 
   // --- Teacher Session Management ---
   app.get(
@@ -269,14 +308,43 @@ async function startServer() {
     requireTeacher((req, res, teacher) => {
       const parsed = CreateSessionSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid session parameters.', details: parsed.error.flatten() });
+        res
+          .status(400)
+          .json({ error: 'Invalid session parameters.', details: parsed.error.flatten() });
         return;
       }
+
+      const rawCourseId = parsed.data.courseId?.trim() || null;
+      if (rawCourseId) {
+        const course = getAcademicStateInternal().courses[rawCourseId];
+        if (!course || !canProfessorMutateCourse(course, teacher.uid)) {
+          res.status(403).json({
+            error: 'Cannot link live session: course not found or write access denied.',
+          });
+          return;
+        }
+      }
+
       const created = createSessionRecord({
         ownerId: teacher.uid,
         ownerName: teacher.displayName,
-        ...parsed.data,
+        institutionId: teacher.institutionId,
+        courseId: rawCourseId,
+        requireAuthenticatedJoin: parsed.data.requireAuthenticatedJoin,
+        title: parsed.data.title,
+        subject: parsed.data.subject,
+        topic: parsed.data.topic,
+        educationalLevel: parsed.data.educationalLevel,
+        className: parsed.data.className,
+        learningObjectives: parsed.data.learningObjectives,
+        confidenceEnabled: parsed.data.confidenceEnabled,
+        questionIds: parsed.data.questionIds,
       });
+
+      if (rawCourseId) {
+        linkLiveSessionToCourse(rawCourseId, teacher.uid, created.session.id);
+      }
+
       res.status(201).json({
         session: created.session,
         questions: created.questions,
@@ -324,7 +392,9 @@ async function startServer() {
     requireTeacher((req, res, teacher) => {
       const parsed = DiagnosticQuestionSchema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid question structure.', details: parsed.error.flatten() });
+        res
+          .status(400)
+          .json({ error: 'Invalid question structure.', details: parsed.error.flatten() });
         return;
       }
       const validation = validateDiagnosticQuestion(parsed.data);
@@ -336,6 +406,7 @@ async function startServer() {
       const question: DiagnosticQuestion = {
         ...parsed.data,
         ownerId: teacher.uid,
+        institutionId: teacher.institutionId,
         createdAt: parsed.data.createdAt ?? now,
         updatedAt: now,
       };
@@ -399,7 +470,9 @@ async function startServer() {
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        res.status(400).json({ error: 'Invalid intervention payload.', details: parsed.error.flatten() });
+        res
+          .status(400)
+          .json({ error: 'Invalid intervention payload.', details: parsed.error.flatten() });
         return;
       }
       const now = new Date().toISOString();
@@ -413,6 +486,7 @@ async function startServer() {
         verificationQuestion: {
           ...parsed.data.verificationQuestion,
           ownerId: teacher.uid,
+          institutionId: teacher.institutionId,
           createdAt: parsed.data.verificationQuestion.createdAt ?? now,
           updatedAt: now,
         },
@@ -442,7 +516,7 @@ async function startServer() {
     })
   );
 
-  // --- Reusable Question Bank ---
+  // --- Reusable Question Bank (Tenant & Owner Scoped) ---
   app.get('/api/question-bank', async (req, res) => {
     const teacher = await resolveTeacherAuth(req);
     const questions = listQuestionBank(teacher?.uid);
@@ -463,20 +537,43 @@ async function startServer() {
         return;
       }
       const now = new Date().toISOString();
-      const saved = saveToQuestionBank(teacher.uid, {
-        ...parsed.data,
-        ownerId: teacher.uid,
-        createdAt: parsed.data.createdAt ?? now,
-        updatedAt: now,
-      });
-      res.status(201).json({ question: saved });
+      const result = saveToQuestionBank(
+        teacher.uid,
+        {
+          ...parsed.data,
+          ownerId: teacher.uid,
+          institutionId: teacher.institutionId,
+          createdAt: parsed.data.createdAt ?? now,
+          updatedAt: now,
+        },
+        teacher.institutionId
+      );
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json({ question: result.question });
+    })
+  );
+
+  app.delete(
+    '/api/question-bank/:questionId',
+    requireTeacher((req, res, teacher) => {
+      const result = deleteFromQuestionBank(teacher.uid, req.params.questionId);
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true });
     })
   );
 
   app.post('/api/questions/validate', (req, res) => {
     const parsed = DiagnosticQuestionSchema.safeParse(req.body);
     if (!parsed.success) {
-      res.status(400).json({ valid: false, errors: ['Question fields are incomplete or malformed.'] });
+      res
+        .status(400)
+        .json({ valid: false, errors: ['Question fields are incomplete or malformed.'] });
       return;
     }
     const validation = validateDiagnosticQuestion(parsed.data);
@@ -499,9 +596,32 @@ async function startServer() {
       res.status(400).json({ error: 'Enter a valid 4–12 character session code.' });
       return;
     }
-    const result = joinSessionParticipant(parsed.data);
+
+    const authHeader = req.headers.authorization;
+    const bearer =
+      typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+        ? authHeader.slice(7).trim()
+        : null;
+    const studentSessionCookie = parseCookies(req)[SESSION_COOKIE_NAMES.student] || null;
+    const authenticatedStudent = verifyStudentAccountToken(
+      parsed.data.studentAccountToken || studentSessionCookie || bearer
+    );
+
+    const rejoinToken =
+      parsed.data.rejoinToken || parsed.data.studentToken || bearer || null;
+
+    const result = joinSessionParticipant({
+      code: parsed.data.code,
+      displayName: parsed.data.displayName,
+      existingParticipantId: parsed.data.existingParticipantId,
+      rejoinToken,
+      authenticatedStudent,
+    });
     if (!result.ok) {
-      res.status(result.status).json({ error: result.error });
+      res.status(result.status).json({
+        ...(result.code ? { code: result.code } : {}),
+        error: result.error,
+      });
       return;
     }
     res.json(result);
@@ -689,7 +809,6 @@ async function startServer() {
         res.status(404).json({ error: 'Session analytics not found or access denied.' });
         return;
       }
-      // Strictly anonymized aggregate summary sent to Gemini — ZERO student names or PII
       const insight = await generateAnonymizedClassInsights({
         subject: detail.session.subject,
         topic: detail.session.topic,
@@ -710,19 +829,51 @@ async function startServer() {
     })
   );
 
+  // --- Sanitized API Error Handler (Multer upload limits, JSON parse errors, etc.) ---
+  app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'Uploaded file exceeds the 10 MB maximum size limit.' });
+        return;
+      }
+      res.status(400).json({ error: `File upload error: ${err.message}` });
+      return;
+    }
+    if (err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Malformed JSON request body.' });
+      return;
+    }
+    const status = resolveHttpErrorStatus(err);
+    res
+      .status(status)
+      .json({ error: err instanceof Error ? err.message : 'Unexpected server error.' });
+  });
+
   // --- Vite Dev Middleware / Production Static Hosting ---
-  if (!IS_PROD) {
+  if (!IS_PROD && process.env.CONCEPTLENS_DISABLE_VITE !== 'true') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        // Never serve data files, server code or internal assets from the dev server.
-        fs: { deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**', '**/data/**', '**/server/**', '**/server.ts', '**/.conceptlens_academic_state.json', '**/verification/**'] },
+        fs: {
+          deny: [
+            '.env',
+            '.env.*',
+            '*.{crt,pem,key,sqlite,sqlite-wal,sqlite-shm}',
+            '**/.vault-secrets.json',
+            '**/.git/**',
+            '**/data/**',
+            '**/server/**',
+            '**/server.ts',
+            '**/.conceptlens_academic_state.json*',
+            '**/verification/**',
+          ],
+        },
       },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (IS_PROD) {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (req, res, next) => {
@@ -736,13 +887,20 @@ async function startServer() {
     });
   }
 
+  return app;
+}
+
+async function startServer() {
+  const app = await createConceptLensApp();
   const host = process.env.HOST || '0.0.0.0';
   app.listen(PORT, host, () => {
     console.log(`ConceptLens server listening on http://${host}:${PORT}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start ConceptLens server:', err);
-  process.exit(1);
-});
+if (process.env.CONCEPTLENS_SKIP_LISTEN !== 'true') {
+  startServer().catch((err) => {
+    console.error('Failed to start ConceptLens server:', err);
+    process.exit(1);
+  });
+}

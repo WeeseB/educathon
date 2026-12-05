@@ -1,13 +1,55 @@
-import React, { useState } from 'react';
-import { KeyRound, Lock, LogIn, LogOut, Mail, ShieldCheck } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Eye, EyeOff, KeyRound, Lock, LogIn, LogOut, Mail, ShieldCheck } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useI18n } from '../../i18n/translations';
 import { validatePasswordStrength } from '../../lib/rbacPolicy';
 import { BrandLogo } from '../BrandLogo';
 
 interface StaffSignInCardProps {
-  heading: string;
-  description: string;
+  heading?: string;
+  description?: string;
   badgeText?: string;
+}
+
+export function evaluatePasswordStrengthLevel(password: string): {
+  score: 0 | 1 | 2 | 3;
+  labelKey: 'auth.pwStrengthWeak' | 'auth.pwStrengthGood' | 'auth.pwStrengthStrong';
+  toneClass: string;
+  barClass: string;
+} {
+  if (!password) {
+    return {
+      score: 0,
+      labelKey: 'auth.pwStrengthWeak',
+      toneClass: 'text-slate-500 dark:text-slate-400',
+      barClass: 'bg-slate-200 dark:bg-slate-800',
+    };
+  }
+  const baseCheck = validatePasswordStrength(password);
+  if (!baseCheck.valid) {
+    return {
+      score: 1,
+      labelKey: 'auth.pwStrengthWeak',
+      toneClass: 'text-amber-700 dark:text-amber-400',
+      barClass: 'bg-amber-500',
+    };
+  }
+  const hasMixedCaseOrSymbol =
+    (/[a-z]/.test(password) && /[A-Z]/.test(password)) || /[^A-Za-z0-9]/.test(password);
+  if (password.length >= 12 && hasMixedCaseOrSymbol) {
+    return {
+      score: 3,
+      labelKey: 'auth.pwStrengthStrong',
+      toneClass: 'text-teal-700 dark:text-teal-400',
+      barClass: 'bg-teal-600',
+    };
+  }
+  return {
+    score: 2,
+    labelKey: 'auth.pwStrengthGood',
+    toneClass: 'text-indigo-700 dark:text-indigo-400',
+    barClass: 'bg-indigo-600',
+  };
 }
 
 export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
@@ -16,8 +58,10 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
   badgeText,
 }) => {
   const { signInStaff, signInWithGoogle, authError, clearAuthError } = useApp();
+  const { t } = useI18n();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -48,10 +92,11 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
       )}
 
       <h1 className="mt-2 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-        {heading}
+        {heading || t('auth.educatorHeading')}
       </h1>
       <p className="mt-1.5 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-        {description}
+        {description ||
+          'Sign in with the institutional email and password issued by your school or university IT administrator.'}
       </p>
 
       {displayError && (
@@ -69,10 +114,10 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
             htmlFor="staff-login-email"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
           >
-            Institutional Email
+            {t('auth.emailLabel')}
           </label>
           <div className="relative">
-            <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
             <input
               id="staff-login-email"
               type="email"
@@ -80,7 +125,7 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
               autoComplete="username"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="professor@university.edu"
+              placeholder={t('auth.emailPlaceholder')}
               className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
             />
           </div>
@@ -91,30 +136,41 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
             htmlFor="staff-login-password"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
           >
-            Password
+            {t('auth.passwordLabel')}
           </label>
           <div className="relative">
-            <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
+            <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
             <input
               id="staff-login-password"
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               required
               autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter institutional password"
-              className="w-full pl-9 pr-3 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+              placeholder={t('auth.passwordPlaceholder')}
+              className="w-full pl-9 pr-10 py-2.5 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((v) => !v)}
+              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+              className="absolute right-2.5 top-2.5 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
           </div>
+          <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            {t('auth.forgotPassword')}
+          </p>
         </div>
 
         <button
           type="submit"
           disabled={submitting}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50 whitespace-nowrap"
+          className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
         >
           <LogIn className="w-4 h-4" />
-          <span>{submitting ? 'Signing in…' : 'Sign In with Institutional Account'}</span>
+          <span>{submitting ? t('auth.signingIn') : t('auth.signInBtn')}</span>
         </button>
       </form>
 
@@ -124,7 +180,7 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
         </div>
         <div className="relative flex justify-center text-xs">
           <span className="bg-white dark:bg-slate-900 px-2.5 text-slate-500">
-            or authorized institutional Google SSO
+            {t('auth.orGoogleSso')}
           </span>
         </div>
       </div>
@@ -135,15 +191,14 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
           setLocalError(null);
           void signInWithGoogle().catch(() => {});
         }}
-        className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+        className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap cursor-pointer"
       >
         <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-        <span>Continue with Provisioned Google Account</span>
+        <span>{t('auth.googleBtn')}</span>
       </button>
 
       <p className="mt-4 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-        Faculty and doctor accounts are provisioned and managed exclusively by your university or
-        school IT department. Self-registration is disabled.
+        {t('auth.provisionedNote')}
       </p>
     </div>
   );
@@ -151,11 +206,17 @@ export const StaffSignInCard: React.FC<StaffSignInCardProps> = ({
 
 export const StaffPasswordChangeCard: React.FC = () => {
   const { staffIdentity, changeStaffPassword, signOutAll } = useApp();
+  const { t } = useI18n();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const strength = useMemo(() => evaluatePasswordStrengthLevel(newPassword), [newPassword]);
 
   if (!staffIdentity) return null;
 
@@ -187,11 +248,12 @@ export const StaffPasswordChangeCard: React.FC = () => {
         <KeyRound className="h-5 w-5" />
       </div>
       <h1 className="mt-4 font-display text-xl font-bold text-slate-900 dark:text-white">
-        Set Your Personal Password
+        {t('auth.setPersonalPwTitle')}
       </h1>
       <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-400">
-        Welcome, <strong>{staffIdentity.fullName}</strong> ({staffIdentity.email}). Your IT
-        department issued a temporary password—choose a personal password to unlock your workspace.
+        Welcome, <strong>{staffIdentity.fullName}</strong> ({staffIdentity.email}). Your school or
+        university IT administrator issued a temporary password—choose a personal password to unlock
+        your workspace.
       </p>
 
       {error && (
@@ -209,17 +271,27 @@ export const StaffPasswordChangeCard: React.FC = () => {
             htmlFor="pw-change-current"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
           >
-            Temporary Password
+            {t('auth.tempPwLabel')}
           </label>
-          <input
-            id="pw-change-current"
-            type="password"
-            required
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Enter temporary password from IT"
-            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
+          <div className="relative">
+            <input
+              id="pw-change-current"
+              type={showCurrent ? 'text' : 'password'}
+              required
+              value={currentPassword}
+              onChange={(e) => setCurrentPassword(e.target.value)}
+              placeholder="Enter temporary password from IT"
+              className="w-full px-3 pr-10 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => setShowCurrent((v) => !v)}
+              aria-label={showCurrent ? t('auth.hidePassword') : t('auth.showPassword')}
+              className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              {showCurrent ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <div>
@@ -227,18 +299,48 @@ export const StaffPasswordChangeCard: React.FC = () => {
             htmlFor="pw-change-new"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
           >
-            New Personal Password
+            {t('auth.newPwLabel')}
           </label>
-          <input
-            id="pw-change-new"
-            type="password"
-            required
-            minLength={8}
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="At least 8 characters with letters & numbers"
-            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
+          <div className="relative">
+            <input
+              id="pw-change-new"
+              type={showNew ? 'text' : 'password'}
+              required
+              minLength={8}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="At least 8 characters with letters & numbers"
+              className="w-full px-3 pr-10 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => setShowNew((v) => !v)}
+              aria-label={showNew ? t('auth.hidePassword') : t('auth.showPassword')}
+              className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+
+          {newPassword.length > 0 && (
+            <div className="mt-2 space-y-1">
+              <div className="grid grid-cols-3 gap-1 h-1.5">
+                {[1, 2, 3].map((step) => (
+                  <div
+                    key={step}
+                    className={`rounded-full transition-colors ${
+                      strength.score >= step
+                        ? strength.barClass
+                        : 'bg-slate-200 dark:bg-slate-800'
+                    }`}
+                  />
+                ))}
+              </div>
+              <p className={`text-[11px] font-medium ${strength.toneClass}`}>
+                {t(strength.labelKey)}
+              </p>
+            </div>
+          )}
         </div>
 
         <div>
@@ -246,35 +348,45 @@ export const StaffPasswordChangeCard: React.FC = () => {
             htmlFor="pw-change-confirm"
             className="block text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1.5"
           >
-            Confirm New Password
+            {t('auth.confirmPwLabel')}
           </label>
-          <input
-            id="pw-change-confirm"
-            type="password"
-            required
-            minLength={8}
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Re-enter new password"
-            className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-          />
+          <div className="relative">
+            <input
+              id="pw-change-confirm"
+              type={showConfirm ? 'text' : 'password'}
+              required
+              minLength={8}
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Re-enter new password"
+              className="w-full px-3 pr-10 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              onClick={() => setShowConfirm((v) => !v)}
+              aria-label={showConfirm ? t('auth.hidePassword') : t('auth.showPassword')}
+              className="absolute right-2.5 top-2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
         </div>
 
         <button
           type="submit"
           disabled={submitting}
-          className="w-full rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50"
+          className="w-full rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition-colors disabled:opacity-50 cursor-pointer"
         >
-          {submitting ? 'Updating Password…' : 'Save Password & Continue'}
+          {submitting ? 'Updating Password…' : t('auth.savePwBtn')}
         </button>
       </form>
 
       <button
         type="button"
         onClick={() => void signOutAll()}
-        className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-600"
+        className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-rose-600 cursor-pointer"
       >
-        <LogOut className="h-3.5 w-3.5" /> Sign Out
+        <LogOut className="h-3.5 w-3.5" /> {t('nav.signOut')}
       </button>
     </div>
   );

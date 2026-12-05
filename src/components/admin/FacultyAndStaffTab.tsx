@@ -1,16 +1,25 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  FileSpreadsheet,
   KeyRound,
   PauseCircle,
+  Pencil,
   PlayCircle,
   Search,
   Trash2,
   UserPlus,
-  X,
 } from 'lucide-react';
+import { getInstitutionTerminology } from '../../lib/institutionProfile';
 import { generateReadableTempPassword } from '../../lib/rbacPolicy';
-import type { StaffAccountPublic, StaffRole } from '../../types/rbac';
+import type {
+  AcademicTermStructure,
+  InstitutionType,
+  StaffAccountPublic,
+  StaffRole,
+} from '../../types/rbac';
+import { AccessibleModal } from '../ui/AccessibleModal';
+import { BulkProvisionModal } from './BulkProvisionModal';
 
 export type StaffWithCourses = StaffAccountPublic & { ownedCoursesCount: number };
 
@@ -18,6 +27,8 @@ interface FacultyAndStaffTabProps {
   mode: 'professor' | 'institution_admin';
   institutionId: string;
   institutionName: string;
+  institutionType?: InstitutionType;
+  termStructure?: AcademicTermStructure;
   currentActorId: string;
   isPlatformAdmin: boolean;
   staffList: StaffWithCourses[];
@@ -37,6 +48,8 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
   mode,
   institutionId,
   institutionName,
+  institutionType,
+  termStructure,
   currentActorId,
   isPlatformAdmin,
   staffList,
@@ -45,60 +58,99 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
   onRefresh,
   onIssuedCredential,
 }) => {
+  const term = useMemo(
+    () => getInstitutionTerminology(institutionType, termStructure),
+    [institutionType, termStructure]
+  );
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended'>('all');
+  const [subRoleFilter, setSubRoleFilter] = useState<'all' | 'professor' | 'academic_dean'>('all');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Bulk Import Modal
+  const [showBulkModal, setShowBulkModal] = useState(false);
+
   // Create Staff Modal
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [createRole, setCreateRole] = useState<StaffRole>(
+    mode === 'professor' ? 'professor' : 'institution_admin'
+  );
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
-  const [title, setTitle] = useState(mode === 'professor' ? 'Dr.' : 'IT Systems Administrator');
-  const [department, setDepartment] = useState(
-    mode === 'professor' ? '' : 'Information Technology'
-  );
+  const [title, setTitle] = useState('');
+  const [department, setDepartment] = useState('');
   const [tempPassword, setTempPassword] = useState(() => generateReadableTempPassword());
   const [mustChangePassword, setMustChangePassword] = useState(true);
+
+  // Edit Staff Modal
+  const [editTarget, setEditTarget] = useState<StaffWithCourses | null>(null);
+  const [editFullName, setEditFullName] = useState('');
+  const [editTitle, setEditTitle] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
 
   // Reset Password Modal
   const [resetTarget, setResetTarget] = useState<StaffWithCourses | null>(null);
   const [resetPasswordValue, setResetPasswordValue] = useState('');
 
-  // Delete Professor Modal (with course continuity reassignment)
+  // Delete Staff Modal (with course continuity reassignment)
   const [deleteTarget, setDeleteTarget] = useState<StaffWithCourses | null>(null);
   const [courseHandlingMode, setCourseHandlingMode] = useState<'reassign' | 'unassign'>('reassign');
   const [replacementProfId, setReplacementProfId] = useState<string>('');
 
-  const roleFilter: StaffRole = mode;
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return staffList
-      .filter((s) => s.role === roleFilter)
+      .filter((s) => {
+        if (mode === 'institution_admin') return s.role === 'institution_admin';
+        if (subRoleFilter === 'professor') return s.role === 'professor';
+        if (subRoleFilter === 'academic_dean') return s.role === 'academic_dean';
+        return s.role === 'professor' || s.role === 'academic_dean';
+      })
       .filter((s) => (statusFilter === 'all' ? true : s.status === statusFilter))
       .filter((s) => {
         if (!q) return true;
         return (
           s.fullName.toLowerCase().includes(q) ||
           s.email.toLowerCase().includes(q) ||
-          s.department.toLowerCase().includes(q)
+          s.department.toLowerCase().includes(q) ||
+          (s.title || '').toLowerCase().includes(q)
         );
       });
-  }, [staffList, roleFilter, statusFilter, search]);
+  }, [staffList, mode, subRoleFilter, statusFilter, search]);
 
   const replacementCandidates = useMemo(() => {
     if (!deleteTarget) return [];
     return allProfessorsInInstitution.filter(
-      (p) => p.role === 'professor' && p.status === 'active' && p.id !== deleteTarget.id
+      (p) =>
+        (p.role === 'professor' || p.role === 'academic_dean') &&
+        p.status === 'active' &&
+        p.id !== deleteTarget.id
     );
   }, [allProfessorsInInstitution, deleteTarget]);
 
+  const getRoleDisplayLabel = (role: StaffRole): string => {
+    if (role === 'academic_dean') return term.leadershipRoleLabel;
+    if (role === 'institution_admin') return 'Institution IT Administrator';
+    if (role === 'platform_admin') return 'Platform Owner';
+    return term.educatorSingular;
+  };
+
   const openCreate = () => {
     setError(null);
+    const defaultRole: StaffRole = mode === 'professor' ? 'professor' : 'institution_admin';
+    setCreateRole(defaultRole);
     setFullName('');
     setEmail('');
-    setTitle(mode === 'professor' ? 'Assistant Professor' : 'IT Administrator');
-    setDepartment(mode === 'professor' ? '' : 'Information Technology');
+    setTitle(
+      defaultRole === 'professor'
+        ? institutionType === 'school'
+          ? 'Classroom Teacher'
+          : 'Assistant Professor'
+        : 'IT Systems Administrator'
+    );
+    setDepartment(defaultRole === 'professor' ? '' : 'Information Technology');
     setTempPassword(generateReadableTempPassword());
     setMustChangePassword(true);
     setShowCreateModal(true);
@@ -115,7 +167,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
         method: 'POST',
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          role: mode,
+          role: createRole,
           fullName: fullName.trim(),
           email: email.trim(),
           title: title.trim(),
@@ -127,16 +179,51 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Could not create account.');
       onIssuedCredential({
-        roleLabel: mode === 'professor' ? 'Professor / Doctor' : 'Institution IT Administrator',
-        fullName: data.account.fullName,
+        roleLabel: getRoleDisplayLabel(createRole),
+        fullName: data.account?.fullName || fullName.trim(),
         identifierLabel: 'Institutional Email',
-        identifierValue: data.account.email,
+        identifierValue: data.account?.email || email.trim(),
         temporaryPassword: pw,
       });
       setShowCreateModal(false);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to create account.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditModal = (staff: StaffWithCourses) => {
+    setError(null);
+    setEditTarget(staff);
+    setEditFullName(staff.fullName);
+    setEditTitle(staff.title || '');
+    setEditDepartment(staff.department || '');
+  };
+
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/admin/staff/${editTarget.id}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: editFullName.trim(),
+          title: editTitle.trim(),
+          department: editDepartment.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Could not update staff profile.');
+      setEditTarget(null);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update staff profile.');
     } finally {
       setBusy(false);
     }
@@ -179,8 +266,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Password reset failed.');
       onIssuedCredential({
-        roleLabel:
-          resetTarget.role === 'professor' ? 'Professor / Doctor' : 'Institution IT Administrator',
+        roleLabel: getRoleDisplayLabel(resetTarget.role),
         fullName: resetTarget.fullName,
         identifierLabel: 'Institutional Email',
         identifierValue: resetTarget.email,
@@ -200,7 +286,10 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
     setError(null);
     setDeleteTarget(staff);
     const candidates = allProfessorsInInstitution.filter(
-      (p) => p.role === 'professor' && p.status === 'active' && p.id !== staff.id
+      (p) =>
+        (p.role === 'professor' || p.role === 'academic_dean') &&
+        p.status === 'active' &&
+        p.id !== staff.id
     );
     if (candidates.length > 0) {
       setCourseHandlingMode('reassign');
@@ -239,22 +328,45 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
     }
   };
 
+  const sectionLabel =
+    mode === 'professor'
+      ? institutionType === 'school'
+        ? 'Teachers & School Leadership'
+        : 'Faculty & Academic Leadership'
+      : 'IT Administrators';
+
   return (
     <div className="space-y-5">
       {/* Header & Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               type="search"
-              aria-label={`Search ${mode === 'professor' ? 'faculty' : 'IT administrators'}`}
+              aria-label={`Search ${sectionLabel}`}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, email, or department..."
-              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm w-64"
+              placeholder={`Search name, email, or ${term.departmentOrSubjectLabel.toLowerCase()}…`}
+              className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm w-60 sm:w-64"
             />
           </div>
+
+          {mode === 'professor' && (
+            <select
+              aria-label="Filter educator role"
+              value={subRoleFilter}
+              onChange={(e) =>
+                setSubRoleFilter(e.target.value as 'all' | 'professor' | 'academic_dean')
+              }
+              className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
+            >
+              <option value="all">All Roles</option>
+              <option value="professor">{term.educatorPlural}</option>
+              <option value="academic_dean">{term.leadershipRoleLabel}</option>
+            </select>
+          )}
+
           <select
             aria-label="Filter account status"
             value={statusFilter}
@@ -267,16 +379,31 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
           </select>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreate}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>
-            {mode === 'professor' ? 'Provision Professor Account' : 'Add IT Administrator'}
-          </span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {mode === 'professor' && (
+            <button
+              type="button"
+              onClick={() => setShowBulkModal(true)}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 text-teal-600" />
+              <span>Bulk Import Staff</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={openCreate}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span>
+              {mode === 'professor'
+                ? `Provision ${term.educatorSingular} / Leader`
+                : 'Add IT Administrator'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -294,11 +421,11 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
           <table className="w-full text-left text-xs sm:text-sm">
             <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
               <tr>
-                <th className="px-4 py-3 font-semibold">Name &amp; Title</th>
+                <th className="px-4 py-3 font-semibold">Name, Role &amp; Title</th>
                 <th className="px-4 py-3 font-semibold">Institutional Email</th>
-                <th className="px-4 py-3 font-semibold">Department</th>
+                <th className="px-4 py-3 font-semibold">{term.departmentOrSubjectLabel}</th>
                 {mode === 'professor' && (
-                  <th className="px-4 py-3 font-semibold">Courses Owned</th>
+                  <th className="px-4 py-3 font-semibold">{term.coursePlural} Owned</th>
                 )}
                 <th className="px-4 py-3 font-semibold">Account Status</th>
                 <th className="px-4 py-3 font-semibold text-right">IT Actions</th>
@@ -312,26 +439,36 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                     className="px-4 py-10 text-center text-sm text-slate-500"
                   >
                     {mode === 'professor'
-                      ? `No professor or doctor accounts provisioned for ${institutionName} yet.`
-                      : `No IT administrator accounts match the current filter.`}
+                      ? `No ${sectionLabel.toLowerCase()} accounts provisioned for ${institutionName} yet.`
+                      : 'No IT administrator accounts match the current filter.'}
                   </td>
                 </tr>
               ) : (
                 rows.map((staff) => {
                   const isSelf = staff.id === currentActorId;
                   const canDelete =
-                    !isSelf && (mode === 'professor' || isPlatformAdmin);
+                    !isSelf &&
+                    (staff.role === 'professor' ||
+                      staff.role === 'academic_dean' ||
+                      isPlatformAdmin);
                   return (
                     <tr
                       key={staff.id}
                       className="hover:bg-slate-50/70 dark:hover:bg-slate-800/30"
                     >
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900 dark:text-white">
-                          {staff.fullName}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {staff.fullName}
+                          </span>
+                          {staff.role === 'academic_dean' && (
+                            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                              {term.leadershipRoleLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="text-xs text-slate-500">
-                          {staff.title || (mode === 'professor' ? 'Professor' : 'IT Admin')}
+                          {staff.title || getRoleDisplayLabel(staff.role)}
                           {staff.mustChangePassword ? ' · Temporary password pending' : ''}
                         </div>
                       </td>
@@ -358,7 +495,17 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                         )}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-2">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(staff)}
+                            aria-label={`Edit ${staff.fullName}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => {
@@ -366,7 +513,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                               setResetPasswordValue(generateReadableTempPassword());
                             }}
                             aria-label={`Reset password for ${staff.fullName}`}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
                           >
                             <KeyRound className="w-3.5 h-3.5" />
                             <span>Reset Password</span>
@@ -380,7 +527,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                               aria-label={`${
                                 staff.status === 'active' ? 'Suspend' : 'Reactivate'
                               } ${staff.fullName}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
                             >
                               {staff.status === 'active' ? (
                                 <>
@@ -401,7 +548,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                               type="button"
                               onClick={() => openDeleteModal(staff)}
                               aria-label={`Delete ${staff.fullName}`}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 dark:border-rose-900/60 text-xs font-medium text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 whitespace-nowrap cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               <span>Delete</span>
@@ -418,289 +565,368 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
         </div>
       </div>
 
+      {/* BULK IMPORT STAFF MODAL */}
+      <BulkProvisionModal
+        isOpen={showBulkModal}
+        onClose={() => setShowBulkModal(false)}
+        entityType="staff"
+        institutionId={institutionId}
+        institutionName={institutionName}
+        institutionType={institutionType}
+        getAuthHeaders={getAuthHeaders}
+        onSuccess={onRefresh}
+      />
+
       {/* CREATE STAFF MODAL */}
-      {showCreateModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={
-            mode === 'professor' ? 'Provision Professor Account' : 'Add IT Administrator'
-          }
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-lg space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  {mode === 'professor'
-                    ? 'Provision Faculty / Doctor Account'
-                    : 'Provision Institution IT Administrator'}
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Institution: <strong>{institutionName}</strong>
-                </p>
-              </div>
+      <AccessibleModal
+        isOpen={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title={
+          mode === 'professor'
+            ? `Provision ${term.educatorSingular} or Leadership Account`
+            : 'Provision Institution IT Administrator'
+        }
+        subtitle={
+          <span>
+            Institution: <strong>{institutionName}</strong>
+          </span>
+        }
+      >
+        <form onSubmit={handleCreateSubmit} className="space-y-3.5 text-xs sm:text-sm">
+          {mode === 'professor' && (
+            <div>
+              <label
+                htmlFor="create-staff-role"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                Account Role
+              </label>
+              <select
+                id="create-staff-role"
+                value={createRole}
+                onChange={(e) => {
+                  const nextRole = e.target.value as StaffRole;
+                  setCreateRole(nextRole);
+                  if (nextRole === 'academic_dean') {
+                    setTitle(term.leadershipRoleLabel);
+                  } else if (nextRole === 'institution_admin') {
+                    setTitle('IT Systems Administrator');
+                  } else {
+                    setTitle(
+                      institutionType === 'school' ? 'Classroom Teacher' : 'Assistant Professor'
+                    );
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm font-medium"
+              >
+                <option value="professor">
+                  {term.educatorSingular} (Manages {term.coursePlural.toLowerCase()}, exams &amp; grades)
+                </option>
+                <option value="academic_dean">
+                  {term.leadershipRoleLabel} (Read-only institutional outcomes &amp; compliance)
+                </option>
+                <option value="institution_admin">
+                  Institution IT Administrator (Full account &amp; directory management)
+                </option>
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="create-staff-name"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                Full Name
+              </label>
+              <input
+                id="create-staff-name"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder={
+                  institutionType === 'school' ? 'Nadine Mansour' : 'Dr. Maya Haddad'
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="create-staff-email"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                Institutional Email
+              </label>
+              <input
+                id="create-staff-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="educator@institution.edu"
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="create-staff-title"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                Role Title / Label
+              </label>
+              <input
+                id="create-staff-title"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={
+                  institutionType === 'school' ? 'Mathematics Teacher' : 'Associate Professor'
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="create-staff-dept"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                {term.departmentOrSubjectLabel}
+              </label>
+              <input
+                id="create-staff-dept"
+                value={department}
+                onChange={(e) => setDepartment(e.target.value)}
+                placeholder={
+                  mode === 'professor'
+                    ? institutionType === 'school'
+                      ? 'Middle School Sciences'
+                      : 'Faculty of Business & Economics'
+                    : 'IT Services'
+                }
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label
+              htmlFor="create-staff-pw"
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+            >
+              Initial Temporary Password
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="create-staff-pw"
+                required
+                minLength={8}
+                value={tempPassword}
+                onChange={(e) => setTempPassword(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
               <button
                 type="button"
-                onClick={() => setShowCreateModal(false)}
-                aria-label="Close modal"
-                className="p-1 text-slate-400 hover:text-slate-700"
+                onClick={() => setTempPassword(generateReadableTempPassword())}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                Regenerate
               </button>
             </div>
-
-            <form onSubmit={handleCreateSubmit} className="space-y-3.5 text-xs sm:text-sm">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="create-staff-name"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Full Name
-                  </label>
-                  <input
-                    id="create-staff-name"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    placeholder={mode === 'professor' ? 'Dr. Maya Haddad' : 'Rami Khoury'}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="create-staff-email"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Institutional Email
-                  </label>
-                  <input
-                    id="create-staff-email"
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="m.haddad@university.edu"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label
-                    htmlFor="create-staff-title"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Academic Title / Role Label
-                  </label>
-                  <input
-                    id="create-staff-title"
-                    value={title}
-                    onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Associate Professor"
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                </div>
-                <div>
-                  <label
-                    htmlFor="create-staff-dept"
-                    className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                  >
-                    Faculty / Department
-                  </label>
-                  <input
-                    id="create-staff-dept"
-                    value={department}
-                    onChange={(e) => setDepartment(e.target.value)}
-                    placeholder={
-                      mode === 'professor' ? 'Faculty of Business & Economics' : 'IT Services'
-                    }
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="create-staff-pw"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  Initial Temporary Password
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="create-staff-pw"
-                    required
-                    minLength={8}
-                    value={tempPassword}
-                    onChange={(e) => setTempPassword(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setTempPassword(generateReadableTempPassword())}
-                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    Regenerate
-                  </button>
-                </div>
-              </div>
-
-              <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-1 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={mustChangePassword}
-                  onChange={(e) => setMustChangePassword(e.target.checked)}
-                  className="accent-indigo-600"
-                />
-                <span>Require user to set a personal password on first sign-in</span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setShowCreateModal(false)}
-                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
-                >
-                  {busy ? 'Creating…' : 'Create Account'}
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={mustChangePassword}
+              onChange={(e) => setMustChangePassword(e.target.checked)}
+              className="accent-indigo-600"
+            />
+            <span>Require user to set a personal password on first sign-in</span>
+          </label>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowCreateModal(false)}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              {busy ? 'Creating…' : 'Create Account'}
+            </button>
+          </div>
+        </form>
+      </AccessibleModal>
+
+      {/* EDIT STAFF MODAL */}
+      <AccessibleModal
+        isOpen={Boolean(editTarget)}
+        onClose={() => setEditTarget(null)}
+        title={`Edit Staff Profile — ${editTarget?.fullName || ''}`}
+        subtitle={editTarget?.email}
+      >
+        <form onSubmit={handleEditSubmit} className="space-y-3.5 text-xs sm:text-sm">
+          <div>
+            <label
+              htmlFor="edit-staff-name"
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+            >
+              Full Name
+            </label>
+            <input
+              id="edit-staff-name"
+              required
+              value={editFullName}
+              onChange={(e) => setEditFullName(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="edit-staff-title"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                Role Title / Label
+              </label>
+              <input
+                id="edit-staff-title"
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-staff-dept"
+                className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+              >
+                {term.departmentOrSubjectLabel}
+              </label>
+              <input
+                id="edit-staff-dept"
+                value={editDepartment}
+                onChange={(e) => setEditDepartment(e.target.value)}
+                className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setEditTarget(null)}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </AccessibleModal>
 
       {/* RESET PASSWORD MODAL */}
-      {resetTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Reset password for ${resetTarget.fullName}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
-        >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-lg space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                  Reset Temporary Password
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  {resetTarget.fullName} ({resetTarget.email})
-                </p>
-              </div>
+      <AccessibleModal
+        isOpen={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        maxWidthClass="max-w-md"
+        title="Reset Temporary Password"
+        subtitle={resetTarget ? `${resetTarget.fullName} (${resetTarget.email})` : undefined}
+      >
+        <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+          <div>
+            <label
+              htmlFor="reset-staff-pw"
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
+            >
+              New Temporary Password
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="reset-staff-pw"
+                required
+                minLength={8}
+                value={resetPasswordValue}
+                onChange={(e) => setResetPasswordValue(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
+              />
               <button
                 type="button"
-                onClick={() => setResetTarget(null)}
-                aria-label="Close reset modal"
-                className="p-1 text-slate-400 hover:text-slate-700"
+                onClick={() => setResetPasswordValue(generateReadableTempPassword())}
+                className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium whitespace-nowrap cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                Regenerate
               </button>
             </div>
-
-            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
-              <div>
-                <label
-                  htmlFor="reset-staff-pw"
-                  className="block text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-400 mb-1"
-                >
-                  New Temporary Password
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="reset-staff-pw"
-                    required
-                    minLength={8}
-                    value={resetPasswordValue}
-                    onChange={(e) => setResetPasswordValue(e.target.value)}
-                    className="flex-1 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono text-xs"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setResetPasswordValue(generateReadableTempPassword())}
-                    className="px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium whitespace-nowrap"
-                  >
-                    Regenerate
-                  </button>
-                </div>
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Resetting the password immediately revokes any active sessions for this user and
-                  requires a password update on next login.
-                </p>
-              </div>
-
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setResetTarget(null)}
-                  className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
-                >
-                  {busy ? 'Issuing…' : 'Issue Temporary Password'}
-                </button>
-              </div>
-            </form>
+            <p className="mt-1.5 text-xs text-slate-500">
+              Resetting the password immediately revokes any active sessions for this user and
+              requires a password update on next login.
+            </p>
           </div>
-        </div>
-      )}
+
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setResetTarget(null)}
+              className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="px-4 py-2 rounded-lg bg-[#1E1B4B] hover:bg-indigo-900 dark:bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              {busy ? 'Issuing…' : 'Issue Temporary Password'}
+            </button>
+          </div>
+        </form>
+      </AccessibleModal>
 
       {/* DELETE STAFF MODAL WITH COURSE CONTINUITY REASSIGNMENT */}
-      {deleteTarget && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Delete ${deleteTarget.fullName}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
-        >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-lg space-y-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center shrink-0">
-                  <AlertTriangle className="w-5 h-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                    Delete Account — {deleteTarget.fullName}
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {deleteTarget.email} · Immediate credential &amp; session revocation
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                aria-label="Close delete modal"
-                className="p-1 text-slate-400 hover:text-slate-700"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
+      <AccessibleModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        icon={
+          <div className="w-9 h-9 rounded-lg bg-rose-50 dark:bg-rose-950/50 text-rose-600 flex items-center justify-center">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+        }
+        title={`Delete Account — ${deleteTarget?.fullName || ''}`}
+        subtitle={
+          deleteTarget
+            ? `${deleteTarget.email} · Immediate credential & session revocation`
+            : undefined
+        }
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
             {deleteTarget.ownedCoursesCount > 0 ? (
               <div className="rounded-xl border border-amber-200 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 p-4 space-y-3 text-xs">
                 <p className="font-semibold text-amber-950 dark:text-amber-200">
-                  Course Continuity Protection: {deleteTarget.fullName} owns{' '}
-                  {deleteTarget.ownedCoursesCount} academic course(s).
+                  {term.courseSingular} Continuity Protection: {deleteTarget.fullName} owns{' '}
+                  {deleteTarget.ownedCoursesCount} {term.coursePlural.toLowerCase()}.
                 </p>
                 <p className="text-amber-900 dark:text-amber-300">
-                  Syllabi, exam alignments, student rosters, and grades are never deleted when a
-                  professor departs. Choose how to transfer their courses:
+                  {term.syllabusLabel}s, exam alignments, student rosters, and grades are never
+                  deleted when an educator departs. Choose how to transfer their{' '}
+                  {term.coursePlural.toLowerCase()}:
                 </p>
 
                 <div className="space-y-2 pt-1">
@@ -715,12 +941,13 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                       />
                       <div className="flex-1 space-y-1.5">
                         <span className="font-semibold text-slate-900 dark:text-white">
-                          Reassign all {deleteTarget.ownedCoursesCount} course(s) to a replacement
-                          professor
+                          Reassign all {deleteTarget.ownedCoursesCount}{' '}
+                          {term.coursePlural.toLowerCase()} to a replacement{' '}
+                          {term.educatorSingular.toLowerCase()}
                         </span>
                         {courseHandlingMode === 'reassign' && (
                           <select
-                            aria-label="Replacement professor"
+                            aria-label={`Replacement ${term.educatorSingular.toLowerCase()}`}
                             value={replacementProfId}
                             onChange={(e) => setReplacementProfId(e.target.value)}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs font-medium text-slate-900 dark:text-white"
@@ -745,16 +972,17 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                       className="mt-0.5 accent-indigo-600"
                     />
                     <span className="text-slate-800 dark:text-slate-200">
-                      Place courses in <strong>Unassigned IT Custody</strong> until a replacement
-                      professor is hired
+                      Place {term.coursePlural.toLowerCase()} in{' '}
+                      <strong>Unassigned IT Custody</strong> until a replacement{' '}
+                      {term.educatorSingular.toLowerCase()} is assigned
                     </span>
                   </label>
                 </div>
               </div>
             ) : (
               <p className="text-xs text-slate-600 dark:text-slate-400">
-                This account owns 0 courses. Deleting it permanently removes login access for{' '}
-                <strong>{deleteTarget.email}</strong>.
+                This account owns 0 {term.coursePlural.toLowerCase()}. Deleting it permanently
+                removes login access for <strong>{deleteTarget.email}</strong>.
               </p>
             )}
 
@@ -762,7 +990,7 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
               <button
                 type="button"
                 onClick={() => setDeleteTarget(null)}
-                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium"
+                className="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium cursor-pointer"
               >
                 Cancel
               </button>
@@ -775,14 +1003,14 @@ export const FacultyAndStaffTab: React.FC<FacultyAndStaffTabProps> = ({
                     !replacementProfId)
                 }
                 onClick={() => void handleDeleteConfirm()}
-                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
                 {busy ? 'Deleting…' : 'Confirm Delete Account'}
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AccessibleModal>
     </div>
   );
 };

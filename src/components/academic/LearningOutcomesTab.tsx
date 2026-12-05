@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
   Target,
   TrendingUp,
 } from 'lucide-react';
+import { getInstitutionTerminology } from '../../lib/institutionProfile';
 import { roundDisplay } from '../../lib/outcomeEngine';
 import type {
   AbsentHandlingPolicy,
@@ -63,9 +64,12 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
   analytics,
   onUpdateCourse,
 }) => {
+  const terms = getInstitutionTerminology(course.institutionType);
+
   const [subTab, setSubTab] = useState<OutcomesSubTab>('clo_dashboard');
   const [expandedCloIds, setExpandedCloIds] = useState<Record<string, boolean>>({});
   const [showPolicyEditor, setShowPolicyEditor] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Policy draft state
   const [policyDraft, setPolicyDraft] = useState<AttainmentPolicy>(course.attainmentPolicy);
@@ -79,12 +83,32 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
   const [maskStudentNames, setMaskStudentNames] = useState(false);
   const [selectedStudentUid, setSelectedStudentUid] = useState<string | null>(null);
 
+  // Reset local course-specific state whenever switching courses
+  useEffect(() => {
+    setPolicyDraft(course.attainmentPolicy);
+    setShowPolicyEditor(false);
+    setExpandedCloIds({});
+    setFilterCloId('ALL');
+    setSelectedStudentUid(null);
+    setMatrixSearch('');
+    setOnlyGaps(false);
+    setErrorMsg(null);
+  }, [course.id]);
+
+  // Keep policyDraft synced when policy updates externally while editor is closed
+  useEffect(() => {
+    if (!showPolicyEditor) {
+      setPolicyDraft(course.attainmentPolicy);
+    }
+  }, [course.attainmentPolicy, showPolicyEditor]);
+
   const toggleCloExpand = (cloId: string) => {
     setExpandedCloIds((prev) => ({ ...prev, [cloId]: !prev[cloId] }));
   };
 
   const handleSavePolicy = async () => {
     setSavingPolicy(true);
+    setErrorMsg(null);
     try {
       const nextPolicy: AttainmentPolicy = {
         ...policyDraft,
@@ -95,16 +119,24 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
         { attainmentPolicy: nextPolicy },
         'policy',
         `Updated attainment policy v${nextPolicy.version} (individual threshold: ${
-          nextPolicy.individualThresholdPercent !== null ? `${nextPolicy.individualThresholdPercent}%` : 'descriptive only'
+          nextPolicy.individualThresholdPercent !== null
+            ? `${nextPolicy.individualThresholdPercent}%`
+            : 'descriptive only'
         }, cohort target: ${
           nextPolicy.cohortTargetPercent !== null ? `${nextPolicy.cohortTargetPercent}%` : 'unset'
-        }, aggregation: ${nextPolicy.aggregationMethod}).`
+        }, reassessment: ${nextPolicy.reassessmentPolicy}, formative included: ${
+          nextPolicy.includeFormativeQuizzesInSummative ? 'yes' : 'no'
+        }).`
       );
       setShowPolicyEditor(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not update attainment policy.');
     } finally {
       setSavingPolicy(false);
     }
   };
+
+  const isLatestSupersedes = course.attainmentPolicy.reassessmentPolicy === 'latest_supersedes_concern';
 
   const activeStudentsList = useMemo(() => {
     const list = Object.values(analytics.studentSummaries).filter(
@@ -148,44 +180,54 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200 flex items-center gap-2"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {/* Sub-navigation bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-800">
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setSubTab('clo_dashboard')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition cursor-pointer ${
               subTab === 'clo_dashboard'
                 ? 'bg-indigo-950 text-white dark:bg-indigo-600'
                 : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
             }`}
           >
             <Target className="h-4 w-4" />
-            Course Outcome Dashboard ({analytics.cloSummaries.length} CLOs)
+            {terms.courseSingular} Outcome Dashboard ({analytics.cloSummaries.length} {terms.outcomeCodePrefix}s)
           </button>
           <button
             type="button"
             onClick={() => setSubTab('student_matrix')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition cursor-pointer ${
               subTab === 'student_matrix'
                 ? 'bg-indigo-950 text-white dark:bg-indigo-600'
                 : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
             }`}
           >
             <Filter className="h-4 w-4" />
-            Student × CLO Matrix ({analytics.activeEnrolledCount} active)
+            Student × {terms.outcomeCodePrefix} Matrix ({analytics.activeEnrolledCount} active)
           </button>
           <button
             type="button"
             onClick={() => setSubTab('programme_outcomes')}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition cursor-pointer ${
               subTab === 'programme_outcomes'
                 ? 'bg-indigo-950 text-white dark:bg-indigo-600'
                 : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-slate-50 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
             }`}
           >
             <Layers className="h-4 w-4" />
-            SO / PLO Contribution ({analytics.programmeOutcomeContributions.length})
+            {terms.programmeOutcomeShort} Contribution ({analytics.programmeOutcomeContributions.length})
           </button>
         </div>
 
@@ -195,10 +237,10 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
             setPolicyDraft(course.attainmentPolicy);
             setShowPolicyEditor((v) => !v);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
         >
           <Sliders className="h-3.5 w-3.5" />
-          Attainment Policy (v{course.attainmentPolicy.version})
+          Configure Attainment Policy (v{course.attainmentPolicy.version})
         </button>
       </div>
 
@@ -224,6 +266,12 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
               : 'Assessment-weighted'}
           </span>
           <span>
+            <strong className="font-semibold text-slate-900 dark:text-white">Reassessment Rule:</strong>{' '}
+            {isLatestSupersedes
+              ? 'Latest reassessment supersedes prior gap concern'
+              : 'Track both latest & cumulative evidence'}
+          </span>
+          <span>
             <strong className="font-semibold text-slate-900 dark:text-white">Absent Handling:</strong>{' '}
             {course.attainmentPolicy.absentHandling === 'count_as_zero'
               ? 'Counted as 0'
@@ -232,7 +280,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
           <span>
             <strong className="font-semibold text-slate-900 dark:text-white">Formative Live Quizzes:</strong>{' '}
             {course.attainmentPolicy.includeFormativeQuizzesInSummative
-              ? 'Included in summative'
+              ? 'Included in outcomes'
               : 'Strictly separated from summative'}
           </span>
         </div>
@@ -244,12 +292,12 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
           <div className="mb-4 flex items-start justify-between gap-4">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Configure Course Attainment Policy
+                Configure Attainment Policy
               </h3>
               <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                All CLO percentages and status flags are deterministically recalculated from exercise-level
-                marks using these rules. Leave thresholds blank to view descriptive scores without official
-                pass/fail claims.
+                All {terms.outcomeCodePrefix} percentages and status flags are deterministically recalculated from
+                exercise-level marks using these rules. Leave thresholds blank to view descriptive scores without
+                official pass/fail claims.
               </p>
             </div>
           </div>
@@ -343,7 +391,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="exclude_from_attainment_report_participation">
-                  Exclude from mastery denominator & report participation separately
+                  Exclude from mastery denominator &amp; report participation separately
                 </option>
                 <option value="count_as_zero">Count absent as zero (0)</option>
               </select>
@@ -364,7 +412,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                 className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm dark:border-slate-700 dark:bg-slate-950"
               >
                 <option value="track_both_latest_and_cumulative">
-                  Track both latest reassessment & cumulative evidence
+                  Track both latest reassessment &amp; cumulative evidence
                 </option>
                 <option value="latest_supersedes_concern">
                   Latest reassessment supersedes prior gap status
@@ -373,27 +421,48 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
             </div>
           </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
-            <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={policyDraft.programmeAggregationConfigured}
-                onChange={(e) =>
-                  setPolicyDraft((prev) => ({
-                    ...prev,
-                    programmeAggregationConfigured: e.target.checked,
-                  }))
-                }
-                className="rounded border-slate-300 text-indigo-600"
-              />
-              Institutional SO/PLO cross-course aggregation formula has been explicitly configured
-            </label>
+          <div className="mt-4 space-y-2.5 border-t border-slate-200 pt-3 dark:border-slate-800">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(policyDraft.includeFormativeQuizzesInSummative)}
+                  onChange={(e) =>
+                    setPolicyDraft((prev) => ({
+                      ...prev,
+                      includeFormativeQuizzesInSummative: e.target.checked,
+                    }))
+                  }
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>
+                  <strong>Include Formative Live Quizzes in Outcomes</strong> (off by default so in-class checks stay strictly formative)
+                </span>
+              </label>
 
-            <div className="flex items-center gap-2">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={policyDraft.programmeAggregationConfigured}
+                  onChange={(e) =>
+                    setPolicyDraft((prev) => ({
+                      ...prev,
+                      programmeAggregationConfigured: e.target.checked,
+                    }))
+                  }
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <span>
+                  Institutional {terms.programmeOutcomeShort} cross-course aggregation formula has been explicitly configured
+                </span>
+              </label>
+            </div>
+
+            <div className="flex justify-end items-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setShowPolicyEditor(false)}
-                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
               >
                 Cancel
               </button>
@@ -401,7 +470,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                 type="button"
                 disabled={savingPolicy}
                 onClick={() => void handleSavePolicy()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 disabled:opacity-50 dark:bg-indigo-600"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-900 disabled:opacity-50 dark:bg-indigo-600 cursor-pointer"
               >
                 <Save className="h-3.5 w-3.5" />
                 {savingPolicy ? 'Recalculating…' : 'Save Policy & Recalculate'}
@@ -419,6 +488,14 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
             const linkedPos = course.programmeOutcomes.filter((po) =>
               clo.linkedProgrammeOutcomeIds.includes(po.id)
             );
+            const latestMetSupersedesCumulative =
+              isLatestSupersedes &&
+              clo.cohortTargetPercent !== null &&
+              clo.latestCohortAttainmentPercent !== null &&
+              clo.latestCohortAttainmentPercent >= clo.cohortTargetPercent &&
+              clo.cumulativeCohortAttainmentPercent !== null &&
+              clo.cumulativeCohortAttainmentPercent < clo.cohortTargetPercent;
+
             return (
               <div
                 key={clo.cloId}
@@ -433,21 +510,25 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                         </span>
                         <span
                           className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium ${getStatusBadgeStyle(
-                            clo.statusCode
+                            latestMetSupersedesCumulative ? 'target_met_latest' : clo.statusCode
                           )}`}
                         >
                           {clo.statusCode === 'improvement_observed' && (
                             <TrendingUp className="h-3.5 w-3.5" />
                           )}
                           {(clo.statusCode === 'target_met_latest' ||
-                            clo.statusCode === 'cumulative_target_met') && (
+                            clo.statusCode === 'cumulative_target_met' ||
+                            latestMetSupersedesCumulative) && (
                             <CheckCircle2 className="h-3.5 w-3.5" />
                           )}
-                          {(clo.statusCode === 'below_target' ||
-                            clo.statusCode === 'taught_not_assessed') && (
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                          )}
-                          {clo.statusLabel}
+                          {!latestMetSupersedesCumulative &&
+                            (clo.statusCode === 'below_target' ||
+                              clo.statusCode === 'taught_not_assessed') && (
+                              <AlertTriangle className="h-3.5 w-3.5" />
+                            )}
+                          {latestMetSupersedesCumulative
+                            ? 'Target met on latest (supersedes prior gap)'
+                            : clo.statusLabel}
                         </span>
                         {clo.reassessed && (
                           <span className="rounded-md bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-teal-800 ring-1 ring-teal-200 dark:bg-teal-950/50 dark:text-teal-200 dark:ring-teal-800">
@@ -492,7 +573,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                     <div className="flex flex-wrap items-center gap-4">
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-right dark:border-slate-700 dark:bg-slate-800/60">
                         <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Latest Attainment
+                          Latest Attainment {isLatestSupersedes ? '(Primary)' : ''}
                         </div>
                         <div className="mt-0.5 text-lg font-bold tabular-nums text-slate-900 dark:text-white">
                           {clo.latestCohortAttainmentPercent !== null
@@ -503,14 +584,14 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                           {clo.studentsWithValidEvidence > 0 && clo.individualThresholdPercent !== null
                             ? `${clo.studentsMeetingLatestThreshold}/${clo.studentsWithValidEvidence} ≥ ${clo.individualThresholdPercent}%`
                             : clo.averageLatestScorePercent !== null
-                            ? `Avg ${roundDisplay(clo.averageLatestScorePercent)}%`
-                            : 'No evidence yet'}
+                              ? `Avg ${roundDisplay(clo.averageLatestScorePercent)}%`
+                              : 'No evidence yet'}
                         </div>
                       </div>
 
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-right dark:border-slate-700 dark:bg-slate-800/60">
                         <div className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Cumulative
+                          Cumulative {isLatestSupersedes ? '(Ref.)' : ''}
                         </div>
                         <div className="mt-0.5 text-lg font-bold tabular-nums text-slate-900 dark:text-white">
                           {clo.cumulativeCohortAttainmentPercent !== null
@@ -527,7 +608,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                       <button
                         type="button"
                         onClick={() => toggleCloExpand(clo.cloId)}
-                        className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                        className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 cursor-pointer"
                         aria-label={`Toggle details for ${clo.cloCode}`}
                       >
                         {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -568,18 +649,18 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                     <div className="grid gap-4 lg:grid-cols-2">
                       <div>
                         <div className="font-semibold uppercase tracking-wide text-slate-500">
-                          Official Verbatim Syllabus Wording
+                          Official Verbatim {terms.syllabusLabel} Wording
                         </div>
                         <p className="mt-1.5 rounded-lg border border-slate-200 bg-white p-3 text-sm leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
                           {clo.officialWording}
                         </p>
 
                         <div className="mt-3 font-semibold uppercase tracking-wide text-slate-500">
-                          Aligned Programme / Student Outcomes
+                          Aligned {terms.programmeOutcomeLabel}
                         </div>
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {linkedPos.length === 0 ? (
-                            <span className="text-slate-500">No programme outcomes linked.</span>
+                            <span className="text-slate-500">No {terms.programmeOutcomeShort}s linked.</span>
                           ) : (
                             linkedPos.map((po) => {
                               const grp = course.outcomeGroups.find((g) => g.id === po.groupId);
@@ -631,7 +712,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                                         : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
                                     }`}
                                   >
-                                    {ev.measurementType === 'direct' ? 'Direct' : 'Allocated Est.'}
+                                    {ev.measurementType === 'direct' ? 'Direct' : 'Estimated Split'}
                                   </span>
                                 </div>
                               </li>
@@ -671,7 +752,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                   onChange={(e) => setFilterCloId(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value="ALL">All CLOs</option>
+                  <option value="ALL">All {terms.outcomeCodePrefix}s</option>
                   {course.clos.map((c) => (
                     <option key={c.id} value={c.id}>
                       Focus {c.code}
@@ -679,7 +760,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                   ))}
                 </select>
 
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-300 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={onlyGaps}
@@ -703,7 +784,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                       key={val}
                       type="button"
                       onClick={() => setMatrixMode(val)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
                         matrixMode === val
                           ? 'bg-white text-indigo-950 shadow-xs dark:bg-slate-900 dark:text-white'
                           : 'text-slate-600 dark:text-slate-400'
@@ -717,7 +798,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setMaskStudentNames((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
                     maskStudentNames
                       ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/40 dark:text-teal-200'
                       : 'border-slate-300 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
@@ -732,7 +813,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
             <div className="mt-2.5 flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
               <Info className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
               <span>
-                Professor-only matrix. Avoid projecting individual student names in front of the class — use
+                {terms.educatorSingular}-only matrix. Avoid projecting individual student names in front of the class — use
                 <strong> Mask Names for Projection</strong> when displaying on a classroom screen.
               </span>
             </div>
@@ -771,7 +852,7 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                             selectedStudentUid === stu.studentUserId ? null : stu.studentUserId
                           )
                         }
-                        className="text-left hover:text-indigo-700 dark:hover:text-indigo-300"
+                        className="text-left hover:text-indigo-700 dark:hover:text-indigo-300 cursor-pointer"
                       >
                         <div className="font-semibold text-slate-900 dark:text-white">
                           {maskStudentNames ? `Student #${idx + 1}` : stu.fullName}
@@ -798,8 +879,13 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                         const d = cell.improvementDeltaPoints;
                         if (d === null) {
                           return (
-                            <td key={clo.id} className="px-2 py-2 text-center text-slate-400">
-                              1 pt
+                            <td key={clo.id} className="px-2 py-2 text-center">
+                              <span
+                                title="Only 1 assessment recorded so far — reassess to measure percentage-point change"
+                                className="inline-block rounded bg-slate-100 px-2 py-1 text-[11px] text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                              >
+                                1 assessment
+                              </span>
                             </td>
                           );
                         }
@@ -812,8 +898,8 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                                 pos
                                   ? 'bg-teal-50 text-teal-800 ring-1 ring-teal-200 dark:bg-teal-950/50 dark:text-teal-200'
                                   : neg
-                                  ? 'bg-rose-50 text-rose-800 ring-1 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-200'
-                                  : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                    ? 'bg-rose-50 text-rose-800 ring-1 ring-rose-200 dark:bg-rose-950/50 dark:text-rose-200'
+                                    : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
                               }`}
                             >
                               {pos ? '+' : ''}
@@ -828,24 +914,41 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                       const met =
                         matrixMode === 'latest'
                           ? cell.meetsThresholdOnLatest
-                          : cell.meetsThresholdOnCumulative;
+                          : isLatestSupersedes && cell.meetsThresholdOnLatest === true
+                            ? true
+                            : cell.meetsThresholdOnCumulative;
+                      const supersededNote =
+                        isLatestSupersedes &&
+                        cell.meetsThresholdOnLatest === true &&
+                        cell.meetsThresholdOnCumulative === false;
 
                       return (
                         <td key={clo.id} className="px-2 py-2 text-center">
                           <div
+                            title={
+                              supersededNote
+                                ? 'Latest reassessment met threshold and supersedes earlier gap under active policy'
+                                : undefined
+                            }
                             className={`inline-flex flex-col items-center rounded px-2 py-1 tabular-nums ${
                               met === true
                                 ? 'bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-200 dark:ring-emerald-800'
                                 : met === false
-                                ? 'bg-rose-50 text-rose-900 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-800'
-                                : 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200'
+                                  ? 'bg-rose-50 text-rose-900 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-200 dark:ring-rose-800'
+                                  : 'bg-indigo-50 text-indigo-900 ring-1 ring-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-200'
                             }`}
                           >
                             <span className="font-bold">
                               {score !== null ? `${roundDisplay(score)}%` : '—'}
                             </span>
                             <span className="text-[9px] font-medium uppercase">
-                              {met === true ? 'Met' : met === false ? 'Gap' : 'Desc.'}
+                              {supersededNote
+                                ? 'Latest Met'
+                                : met === true
+                                  ? 'Met'
+                                  : met === false
+                                    ? 'Gap'
+                                    : 'Desc.'}
                               {cell.hasAllocatedEstimate ? ' · Est' : ''}
                               {cell.hasGroupEvidence ? ' · Grp' : ''}
                             </span>
@@ -870,13 +973,13 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                     {maskStudentNames ? 'ID Masked' : selectedStudentDetail.studentId})
                   </h4>
                   <p className="text-xs text-slate-600 dark:text-slate-400">
-                    Showing deterministic CLO evidence derived from approved exercise-level marks.
+                    Showing deterministic {terms.outcomeCodePrefix} evidence derived from approved exercise-level marks.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedStudentUid(null)}
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
                 >
                   Close
                 </button>
@@ -890,7 +993,11 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-indigo-950 dark:text-indigo-300">{c.cloCode}</span>
                       <span className="font-medium text-slate-600 dark:text-slate-400">
-                        {c.statusLabel}
+                        {isLatestSupersedes &&
+                        c.meetsThresholdOnLatest === true &&
+                        c.meetsThresholdOnCumulative === false
+                          ? 'Met on latest'
+                          : c.statusLabel}
                       </span>
                     </div>
                     <div className="mt-1.5 text-slate-700 dark:text-slate-300">
@@ -928,86 +1035,92 @@ export const LearningOutcomesTab: React.FC<LearningOutcomesTabProps> = ({
               <Info className="mt-0.5 h-4 w-4 shrink-0 text-indigo-700 dark:text-indigo-300" />
               <div>
                 <div className="font-semibold">
-                  Course-Level Contribution View — No Fabricated Institutional Attainment
+                  {terms.courseSingular}-Level Contribution View — No Fabricated Institutional Attainment
                 </div>
                 <p className="mt-1 leading-relaxed text-indigo-900/90 dark:text-indigo-200">
-                  This course contributes aligned CLO evidence to the Student / Programme Outcomes below.
-                  Because no institutional cross-course aggregation formula is configured in Attainment Policy,
-                  ConceptLens transparently reports linked CLO performance instead of inventing a single
-                  unofficial programme attainment percentage.
+                  This {terms.courseSingular.toLowerCase()} contributes aligned {terms.outcomeCodePrefix} evidence to the{' '}
+                  {terms.programmeOutcomeLabel} below. Because no institutional cross-course aggregation
+                  formula is configured in Attainment Policy, ConceptLens transparently reports linked{' '}
+                  {terms.outcomeCodePrefix} performance instead of inventing a single unofficial programme attainment percentage.
                 </p>
               </div>
             </div>
           )}
 
-          {poGroupsWithItems.map(({ group, items }) => (
-            <div
-              key={group.id}
-              className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div className="mb-4 border-b border-slate-100 pb-3 dark:border-slate-800">
-                <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                  {group.categoryLabel} Group
-                </span>
-                <h3 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">
-                  {group.name}
-                </h3>
-                {group.description && (
-                  <p className="mt-0.5 text-xs text-slate-500">{group.description}</p>
-                )}
-              </div>
+          {poGroupsWithItems.length === 0 || analytics.programmeOutcomeContributions.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900">
+              No {terms.programmeOutcomeLabel} are configured for this {terms.courseSingular.toLowerCase()}.
+            </div>
+          ) : (
+            poGroupsWithItems.map(({ group, items }) => (
+              <div
+                key={group.id}
+                className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="mb-4 border-b border-slate-100 pb-3 dark:border-slate-800">
+                  <span className="rounded bg-slate-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {group.categoryLabel} Group
+                  </span>
+                  <h3 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">
+                    {group.name}
+                  </h3>
+                  {group.description && (
+                    <p className="mt-0.5 text-xs text-slate-500">{group.description}</p>
+                  )}
+                </div>
 
-              <div className="space-y-3">
-                {items.map((po) => (
-                  <div
-                    key={po.programmeOutcomeId}
-                    className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-950/40"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-2">
-                      <div>
-                        <span className="rounded bg-indigo-950 px-2 py-0.5 text-xs font-bold text-white dark:bg-indigo-600">
-                          {po.displayCode}
-                        </span>
-                        <span className="ml-2 text-xs font-medium text-slate-500">
-                          Internal ID: {po.programmeOutcomeId}
+                <div className="space-y-3">
+                  {items.map((po) => (
+                    <div
+                      key={po.programmeOutcomeId}
+                      className="rounded-lg border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-950/40"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <span className="rounded bg-indigo-950 px-2 py-0.5 text-xs font-bold text-white dark:bg-indigo-600">
+                            {po.displayCode}
+                          </span>
+                          <span className="ml-2 text-xs font-medium text-slate-500">
+                            Internal ID: {po.programmeOutcomeId}
+                          </span>
+                        </div>
+                        <span className="text-xs font-medium text-teal-700 dark:text-teal-300">
+                          {po.assessedLinkedCloCount}/{po.linkedCloIds.length} linked {terms.outcomeCodePrefix}s assessed
                         </span>
                       </div>
-                      <span className="text-xs font-medium text-teal-700 dark:text-teal-300">
-                        {po.assessedLinkedCloCount}/{po.linkedCloIds.length} linked CLOs assessed
-                      </span>
-                    </div>
 
-                    <p className="mt-2 text-sm text-slate-800 dark:text-slate-200">
-                      {po.officialWording}
-                    </p>
+                      <p className="mt-2 text-sm text-slate-800 dark:text-slate-200">
+                        {po.officialWording}
+                      </p>
 
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {po.linkedCloSummaries.map((lc) => (
-                        <div
-                          key={lc.cloId}
-                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
-                        >
-                          <span className="font-bold text-indigo-950 dark:text-indigo-300">
-                            {lc.cloCode}
-                          </span>
-                          <span className="mx-1.5 text-slate-300">|</span>
-                          <span>
-                            Latest:{' '}
-                            <strong className="tabular-nums">
-                              {lc.latestCohortAttainmentPercent !== null
-                                ? `${roundDisplay(lc.latestCohortAttainmentPercent)}%`
-                                : 'No evidence'}
-                            </strong>
-                          </span>
-                          <span className="ml-2 text-[11px] text-slate-500">({lc.statusLabel})</span>
-                        </div>
-                      ))}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {po.linkedCloSummaries.map((lc) => (
+                          <div
+                            key={lc.cloId}
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-900"
+                          >
+                            <span className="font-bold text-indigo-950 dark:text-indigo-300">
+                              {lc.cloCode}
+                            </span>
+                            <span className="mx-1.5 text-slate-300">|</span>
+                            <span>
+                              Latest:{' '}
+                              <strong className="tabular-nums">
+                                {lc.latestCohortAttainmentPercent !== null
+                                  ? `${roundDisplay(lc.latestCohortAttainmentPercent)}%`
+                                  : 'No evidence'}
+                              </strong>
+                            </span>
+                            <span className="ml-2 text-[11px] text-slate-500">({lc.statusLabel})</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
     </div>

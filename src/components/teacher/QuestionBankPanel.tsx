@@ -1,5 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Copy, Plus, Search, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  AlertCircle,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
 import { MathText } from '../MathText';
 import type { ClassroomSession, DiagnosticQuestion } from '../../types/domain';
 
@@ -9,6 +17,7 @@ interface QuestionBankPanelProps {
   activeSessionQuestionIds: string[];
   onAddToSession: (question: DiagnosticQuestion) => Promise<void>;
   onDuplicateQuestion: (question: DiagnosticQuestion) => Promise<void>;
+  onDeleteQuestion?: (question: DiagnosticQuestion) => Promise<void>;
 }
 
 export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
@@ -17,12 +26,16 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
   activeSessionQuestionIds,
   onAddToSession,
   onDuplicateQuestion,
+  onDeleteQuestion,
 }) => {
   const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('ALL');
   const [sourceFilter, setSourceFilter] = useState('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [addingId, setAddingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const subjects = useMemo(
     () => Array.from(new Set(questions.map((q) => q.subject))).sort(),
@@ -46,10 +59,27 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
 
   const handleAdd = async (q: DiagnosticQuestion) => {
     setAddingId(q.id);
+    setErrorMsg(null);
     try {
       await onAddToSession(q);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not add question to session.');
     } finally {
       setAddingId(null);
+    }
+  };
+
+  const handleDelete = async (q: DiagnosticQuestion) => {
+    if (!onDeleteQuestion) return;
+    setDeletingId(q.id);
+    setErrorMsg(null);
+    try {
+      await onDeleteQuestion(q);
+      setConfirmDeleteId(null);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Could not delete question from bank.');
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -112,6 +142,16 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
         </div>
       </div>
 
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {filtered.length === 0 ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-10 text-center text-sm text-slate-500 dark:text-slate-400">
           No diagnostic questions match your current filters.
@@ -121,6 +161,9 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
           {filtered.map((q) => {
             const isExpanded = expandedId === q.id;
             const inSession = activeSessionQuestionIds.includes(q.id);
+            const canDelete = Boolean(onDeleteQuestion && q.sourceType !== 'builtin');
+            const isConfirming = confirmDeleteId === q.id;
+
             return (
               <div
                 key={q.id}
@@ -153,27 +196,62 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                     <button
                       type="button"
                       onClick={() => setExpandedId(isExpanded ? null : q.id)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
                     >
-                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      {isExpanded ? (
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      ) : (
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      )}
                       <span>{isExpanded ? 'Hide Mapping' : 'Inspect Options'}</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => void onDuplicateQuestion(q)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
                     >
                       <Copy className="w-3.5 h-3.5" />
                       <span>Duplicate</span>
                     </button>
+
+                    {canDelete &&
+                      (isConfirming ? (
+                        <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-2.5 py-1 text-xs">
+                          <button
+                            type="button"
+                            disabled={deletingId === q.id}
+                            onClick={() => void handleDelete(q)}
+                            className="rounded bg-rose-600 px-2 py-0.5 text-white font-semibold hover:bg-rose-700 cursor-pointer"
+                          >
+                            {deletingId === q.id ? 'Deleting…' : 'Confirm'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="px-1 text-slate-600 dark:text-slate-300 cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(q.id)}
+                          aria-label={`Delete question: ${q.text.slice(0, 40)}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded-lg cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Delete</span>
+                        </button>
+                      ))}
 
                     {activeSession && (
                       <button
                         type="button"
                         disabled={inSession || addingId === q.id}
                         onClick={() => void handleAdd(q)}
-                        className="inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-45"
+                        className="inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-medium text-white bg-indigo-700 hover:bg-indigo-800 rounded-lg disabled:opacity-45 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>{inSession ? 'In Session' : 'Add to Session'}</span>

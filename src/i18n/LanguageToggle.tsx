@@ -1,111 +1,67 @@
-import { useEffect } from 'react';
-import { useApp } from '../context/AppContext';
-import { FR_DICTIONARY } from './frDictionary';
+import React from 'react';
+import { useLocation } from 'react-router-dom';
+import { SUPPORTED_LOCALES, useI18n } from './translations';
 
-/**
- * Translation-only FR/EN layer: when French is selected, visible UI text that matches the
- * dictionary is shown in French; switching back restores the original English text.
- * No application behaviour changes.
- */
-const originalText = new WeakMap<Text, string>();
-const ATTRS = ['placeholder', 'aria-label', 'title'] as const;
-const originalAttr = new WeakMap<Element, Record<string, string>>();
-
-function translateTextNode(node: Text, toFr: boolean) {
-  const current = node.nodeValue ?? '';
-  if (toFr) {
-    const trimmed = current.trim();
-    if (!trimmed) return;
-    const fr = FR_DICTIONARY[trimmed];
-    if (fr && fr !== trimmed) {
-      originalText.set(node, current);
-      node.nodeValue = current.replace(trimmed, fr);
-    }
-  } else {
-    const orig = originalText.get(node);
-    if (orig !== undefined) {
-      node.nodeValue = orig;
-      originalText.delete(node);
-    }
-  }
+interface LanguageSelectorPillsProps {
+  compact?: boolean;
+  className?: string;
 }
 
-function translateElementAttrs(el: Element, toFr: boolean) {
-  for (const a of ATTRS) {
-    const v = el.getAttribute(a);
-    if (v === null) continue;
-    const saved = originalAttr.get(el) ?? {};
-    if (toFr) {
-      const fr = FR_DICTIONARY[v.trim()];
-      if (fr) {
-        saved[a] = v;
-        originalAttr.set(el, saved);
-        el.setAttribute(a, fr);
-      }
-    } else if (saved[a] !== undefined) {
-      el.setAttribute(a, saved[a]);
-      delete saved[a];
-    }
-  }
-}
-
-function translateTree(root: Node, toFr: boolean) {
-  if (root.nodeType === Node.TEXT_NODE) {
-    translateTextNode(root as Text, toFr);
-    return;
-  }
-  if (root.nodeType !== Node.ELEMENT_NODE) return;
-  const el = root as Element;
-  if (el.closest('script,style,textarea,[contenteditable="true"],.katex')) return;
-  translateElementAttrs(el, toFr);
-  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  let n: Node | null = walker.nextNode();
-  while (n) {
-    if (n.nodeType === Node.TEXT_NODE) translateTextNode(n as Text, toFr);
-    else translateElementAttrs(n as Element, toFr);
-    n = walker.nextNode();
-  }
-}
-
-export function LanguageToggle() {
-  const { locale, setLocale } = useApp();
-  const isFr = locale === 'fr';
-
-  useEffect(() => {
-    const body = document.body;
-    translateTree(body, isFr);
-    if (!isFr) return;
-    const observer = new MutationObserver((mutations) => {
-      for (const m of mutations) {
-        if (m.type === 'characterData') translateTextNode(m.target as Text, true);
-        m.addedNodes.forEach((n) => translateTree(n, true));
-      }
-    });
-    observer.observe(body, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
-  }, [isFr]);
+export const LanguageSelectorPills: React.FC<LanguageSelectorPillsProps> = ({
+  compact = false,
+  className = '',
+}) => {
+  const { locale, setLocale, t } = useI18n();
 
   return (
     <div
-      className="fixed bottom-4 right-4 z-[100] flex items-center gap-1 rounded-full border border-slate-200 bg-white/95 p-1 text-xs font-semibold shadow-lg dark:border-slate-700 dark:bg-slate-900/95"
       role="group"
-      aria-label="Language"
+      aria-label={t('nav.language')}
+      className={`inline-flex items-center gap-0.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-800/80 p-0.5 text-xs font-semibold ${className}`}
     >
-      {(['en', 'fr'] as const).map((loc) => (
-        <button
-          key={loc}
-          type="button"
-          onClick={() => setLocale(loc)}
-          aria-pressed={locale === loc}
-          className={`rounded-full px-3 py-1 transition-colors ${
-            locale === loc
-              ? 'bg-indigo-600 text-white'
-              : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-          }`}
-        >
-          {loc.toUpperCase()}
-        </button>
-      ))}
+      {SUPPORTED_LOCALES.map((item) => {
+        const active = locale === item.code;
+        return (
+          <button
+            key={item.code}
+            type="button"
+            onClick={() => setLocale(item.code)}
+            aria-pressed={active}
+            title={item.nativeLabel}
+            className={`rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+              compact ? 'px-2 py-1 text-[11px]' : 'px-2.5 py-1 text-xs'
+            } ${
+              active
+                ? 'bg-[#1E1B4B] text-white dark:bg-indigo-600 shadow-2xs'
+                : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+            }`}
+          >
+            {item.shortLabel}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
+/**
+ * Floating language switcher ONLY shown on full-screen routes that do not render TopNav
+ * (such as `/classroom/:sessionId` and `/present/:sessionId`).
+ * Docked bottom-left with `.no-print` so it never prints onto PDFs and never overlaps
+ * bottom-right submit buttons. Does NOT mutate React-owned DOM text nodes.
+ */
+export function LanguageToggle() {
+  const location = useLocation();
+  const isChromelessRoute =
+    location.pathname.startsWith('/classroom') || location.pathname.startsWith('/present');
+
+  if (!isChromelessRoute) {
+    return null;
+  }
+
+  return (
+    <div className="no-print fixed bottom-4 left-4 z-40 hidden sm:flex items-center rounded-xl bg-white/95 dark:bg-slate-900/95 shadow-md backdrop-blur-xs">
+      <LanguageSelectorPills compact />
     </div>
   );
 }

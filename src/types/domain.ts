@@ -70,6 +70,8 @@ export interface DiagnosticQuestion {
   version: number;
   sessionId?: string | null;
   ownerId: string;
+  institutionId?: string;
+  courseId?: string | null;
   subject: string;
   topic: string;
   educationalLevel: EducationalLevel;
@@ -126,6 +128,8 @@ export interface ClassroomParticipant {
   id: string;
   sessionId: string;
   displayName: string;
+  studentUserId?: string | null;
+  rejoinSecretHash?: string;
   joinedAt: string;
   lastSeenAt: string;
   isSynthetic?: boolean;
@@ -167,6 +171,9 @@ export interface ClassroomSession {
   code: string;
   ownerId: string;
   ownerName?: string;
+  institutionId?: string;
+  courseId?: string | null;
+  requireAuthenticatedJoin?: boolean;
   title: string;
   subject: string;
   topic: string;
@@ -195,6 +202,8 @@ export interface PublicSessionState {
   subject: string;
   topic: string;
   educationalLevel: EducationalLevel;
+  courseId?: string | null;
+  requireAuthenticatedJoin?: boolean;
   state: SessionState;
   stateRevision: number;
   confidenceEnabled: boolean;

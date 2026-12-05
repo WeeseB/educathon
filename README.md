@@ -1,76 +1,57 @@
 # ConceptLens
 
-**Beyond grades. Understand learning.**
+**Beyond grades. Understand learning — across Universities and K-12 Schools.**
 
-ConceptLens is a course-centric academic learning outcome management, formal paper examination alignment, exercise-level gradebook, student performance analysis, configurable project rubric, and visual reporting platform designed for university professors and students working alongside institutional LMS platforms such as Moodle.
-
----
-
-## Key Capabilities
-
-### Professor Portal (`/professor`)
-- **Persistent Course Workspaces** with two creation paths:
-  - **Method A (AI Syllabus Import)**: Upload a PDF, DOCX, or TXT syllabus for Gemini-assisted structured extraction followed by a mandatory 8-tab professor review & approval gate.
-  - **Method B (Manual Course Creation)**: Build a course directly from scratch.
-- **Verbatim Outcomes & Alignment**: Preserves exact verbatim CLO & grouped SO/PLO wording (keeping duplicate display codes like Common `PLO1` and Management `PLO1` distinct via internal IDs) and an editable CLO–PLO alignment matrix.
-- **15-Week Teaching Progress**: Visual semester timeline with single & bulk chapter completion tracking.
-- **Student Roster Management**: Manual enrolment, active/withdrawn status controls, genuine Excel (`.xlsx`) template download, and validated XLSX/CSV import previews.
-- **Formal Paper Examinations & AI Alignment Assistant**: Upload professor-authored exams (PDF/DOCX/TXT) to extract exercises, inspect CLO coverage alerts, and approve Exercise × CLO mark allocations (enforcing `sum(allocated) <= item.maxMarks`).
-- **Exercise-Level Gradebook & Excel Workflow**: Spreadsheet editor with explicit `0`, `ABS`, `EX`, and blank (`not_graded`) handling, downloadable `.xlsx` grading templates, validated bulk import with overwrite confirmation, revision history, and explicit **Draft vs Published** student release controls.
-- **Configurable Project Rubrics**: Group vs individual contribution separation, numeric & performance-level scoring, plus AI rubric extraction from uploaded files.
-- **Learning Outcomes & Student × CLO Matrix**: Deterministic Latest vs Cumulative attainment, configurable Attainment Policy, projector-safe student name masking, and honest SO/PLO course contribution views.
-- **Visual Course Assessment Reports**: Recharts visualizations (CLO attainment bar chart, assessment score distribution, reassessment progression line chart), professor intervention logging, grounded AI commentary (anonymized aggregate inputs only), Anonymized/Internal toggle, Print/PDF export, and multi-sheet Excel (`.xlsx`) export.
-- **Live Diagnostic Quizzes (`/live-studio`, `/join`, `/present/:sessionId`)**: Preserved real-time classroom formative quiz engine, strictly separated from official summative CLO attainment.
-- **ConceptLens Brand Kit**: Accessible in Professor Settings with all 5 vector SVG logo variants (Main, Icon-only, Horizontal, Monochrome, Transparent) ready for 1-click `.svg` download.
-
-### Student Portal (`/student`)
-- **Authenticated University-Style Login**: Student ID (string preserving leading zeros) + password via an SSO-ready `IdentityProvider` abstraction (never ID-only, never collecting institutional Moodle credentials).
-- **6-Tab Course Workspace**: `Overview`, `My Results` (published assessments only), `My Learning Outcomes` (latest vs cumulative + reassessment improvement), `My Learning Gaps`, `Course Schedule`, and `Join Live Quiz`.
-- **Strict Privacy Isolation**: Draft grades, private exams, peer records, and professor analytics are never exposed to students.
+ConceptLens is a production-hardened, multi-tenant **Academic Learning Outcome, Curriculum Standard, Assessment Alignment, Exercise-Level Gradebook, Rubric, Live Diagnostic Quiz, and Institutional Oversight Platform** built for:
+- **Professors & Classroom Teachers (`/professor`, `/live-studio`)** — Manage 15-week university courses or 36-week K-12 school classes, import or author syllabi/curriculum plans, align paper exams and multi-outcome exercises, build rubrics manually or with AI assistance, grade spreadsheets (`0`, `ABS`, `EX`, feedback comments, revision history), assemble tests from an Exercise Bank, run real-time misconception-aware live quizzes, and export print/PDF & Excel reports.
+- **Students (`/student`, `/s/:shortCode`, `/join`)** — Sign in via tenant-scoped Student ID + password or institutional Google SSO (`HttpOnly` session cookies), review published exercise & rubric feedback, track Latest vs. Cumulative outcome mastery and reassessment gains, explore constructive study recommendations, and join live classroom quizzes in one click.
+- **Parents & Guardians (`/parent`)** — Read-only family portal (designed for K-12 schools and optional university sharing) displaying released assessment scores, educator feedback, plain-language learning strengths/areas to revisit, and upcoming scheduled assessments.
+- **Institutions — IT Admins, Deans & Principals (`/admin`)** — Multi-tenant university & school administration console supporting bulk CSV provisioning for staff and students with printable credential slips, Academic Dean / Principal cross-course outcome & compliance analytics, co-teacher/TA assignments, Parent Portal code issuance, and GDPR Art. 17 / Art. 20 student privacy controls.
 
 ---
 
-## Demonstration Credentials (MGT 440 — Entrepreneurship, Fall 2026)
+## Cybersecurity & Student Data Protection Highlights
 
-### Professor Access (`/professor`)
-- **1-Click Launch**: Click **"Launch MGT 440 Demonstration Course"** on `/professor`.
-- **Credential Login**: `prof.entrepreneurship@uls.demo` / `demo-professor-2026`
-- **Google Sign-In**: Supported via Firebase Authentication.
-
-### Student Accounts (`/student`)
-All synthetic demo student accounts use password: `demo-student-2026`
-
-| Student ID | Name | Demonstration Archetype |
-|---|---|---|
-| `002026001` | Nadia Haddad | Improving — CLO2 improved from 4/10 (40%) on Test 1 to 8/10 (80%) on Test 2 (+40 pp) |
-| `002026002` | Karim Mansour | Persistent learning gaps on CLO2 and CLO5 across assessments |
-| `002026003` | Rami Khoury | Insufficient evidence — absent Test 1, partial Test 2 (demonstrates absent vs zero handling) |
-| `002026004` | Maya Nassar | Consistently strong attainment across all assessed outcomes |
+- **AES-256-GCM Encryption at Rest (`server/cryptoVault.ts`, `server/sqliteDb.ts`)**: Student and guardian emails, names, and confidential grading comments are encrypted with AES-256-GCM (HKDF-SHA256 key derivation) inside a normalized **SQLite WAL** relational database; passwords and passcodes use salted `scrypt` + `timingSafeEqual`.
+- **`HttpOnly` Session Cookies + Double-Submit CSRF + Security Headers (`server/securityMiddleware.ts`)**: Sessions persist securely across browser reloads (`F5`) without storing tokens in `localStorage`, protected by `X-CSRF-Token` verification, strict CSP/frame-ancestors headers, and NAT-safe per-account brute-force lockouts.
+- **Spreadsheet & Archive Hardening**: Pre-parse ZIP bomb/ZipSlip inspection on `.xlsx`/`.docx` uploads and formula-injection sanitization on all `.xlsx`/`.csv` exports.
+- **Multilingual & Accessible (`EN` / `FR` / `AR`)**: Native React English, French, and RTL Arabic support, Dark/Light theme switcher with crisp dark-mode-safe `@media print` PDF overrides, and responsive mobile drawers (`375px+`).
 
 ---
 
-## Local Development & Verification
+## Quick Start & First-Run Setup
 
 ```bash
-# Install dependencies
+# 1. Install dependencies
 npm install
 
-# Run full-stack dev server (Express + Vite middleware on port 3000)
+# 2. Configure environment variables (optional in local dev; required in production)
+cp .env.example .env
+
+# 3. Start full-stack development server on http://localhost:3000
 npm run dev
-
-# Type-check & build production bundle
-npm run lint
-npm run build
-
-# Run deterministic unit tests (outcome engine, misconception engine, state machine)
-npx tsx --test src/lib/outcomeEngine.test.ts src/lib/misconceptionEngine.test.ts src/lib/classroomStateMachine.test.ts
-
-# Lint Firestore security rules
-npx eslint firestore.rules
 ```
 
-## Documentation Index
-- `PROJECT.md` — Authoritative revised architectural specification.
-- `IMPLEMENTATION_STATUS.md` — Honest feature-by-feature completion matrix, tests run, and known limitations.
-- `REVIEW.md` — Independent audit checklist for Claude Code / OpenAI Codex reviewers.
-- `security_spec.md` — Firestore security invariants and RBAC guarantees.
+On first launch, open `/admin` (**Institution Console**) from loopback (`localhost`) to claim the initial Platform Administrator account and provision your first **University** or **School (K-12)** tenant. (In production `NODE_ENV=production`, supply the `BOOTSTRAP_TOKEN` configured in `.env`.)
+
+---
+
+## Build, Lint & Verification Commands
+
+```bash
+# TypeScript static check & Firestore rules lint
+npm run lint
+npm run lint:rules
+
+# Run all unit, academic math, store concurrency & multi-tenant cybersecurity suites (48 tests)
+npm run test:all
+
+# Build production client + server bundles and start production server
+npm run build
+npm start
+```
+
+## Documentation
+- [PROJECT.md](PROJECT.md) — Architectural & multi-stakeholder specification.
+- [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) — Verification summary across all 6 production pillars.
+- [security_spec.md](security_spec.md) — Encryption, RBAC, multi-tenancy, and FERPA/GDPR/COPPA guarantees.

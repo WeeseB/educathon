@@ -1,52 +1,70 @@
 import express, { type Request, type Response, type Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
+import type { ParentGuardianPublic } from '../src/types/rbac.ts';
 import {
   analyzeExaminationWithGemini,
-  suggestExamFromBankWithGemini,
   extractRubricWithGemini,
   extractSyllabusWithGemini,
   generateCourseReportCommentaryWithGemini,
+  suggestExamFromBankWithGemini,
 } from './academicGemini.ts';
 import {
+  addBankExercise,
+  addCourseCollaboratorByOwner,
   appendAuditLog,
+  authenticateParentGuardian,
   authenticateStudentAccount,
+  authenticateStudentWithGoogle,
   changeStudentOwnPassword,
+  checkBankSelection,
   commitGradeImport,
   createCourseRecord,
   createOrUpdateAssessment,
+  createTestFromBank,
   DEFAULT_INSTITUTION_ID,
+  deleteBankExercise,
+  deleteDraftAssessment,
   enrollSingleStudent,
   exportCourseReportXlsx,
   generateAssessmentGradeTemplateXlsx,
   generateRosterTemplateXlsx,
+  getBankForAi,
   getCourseAnalytics,
   getFullCourseBundleForProfessor,
+  getParentPortalOverview,
   getStudentCourseWorkspace,
-  linkLiveSessionToCourse,
-  listExerciseBank,
-  addBankExercise,
   importExerciseBankFromAssessments,
-  deleteBankExercise,
-  checkBankSelection,
-  getBankForAi,
-  suggestBankSelectionDeterministic,
-  createTestFromBank,
+  linkLiveSessionToCourse,
   listCoursesForProfessor,
   listEnrolledCoursesForStudent,
+  listExerciseBank,
   previewGradeImport,
   previewRosterImport,
+  removeCourseCollaboratorByOwner,
   saveGradesBatch,
+  SaveRubricEvaluationSchema,
+  SaveRubricInputSchema,
   saveRubric,
   saveRubricEvaluation,
   setAssessmentReleaseStatus,
   setCourseStudentPassword,
+  suggestBankSelectionDeterministic,
   universityIdentityProvider,
+  updateBankExercise,
   updateCourseRecord,
   updateEnrolmentStatus,
+  verifyParentSessionToken,
   verifyStudentAccountToken,
   type AuthenticatedStudentIdentity,
 } from './academicStore.ts';
+import { withTransaction } from './sqliteDb.ts';
+import {
+  ensureCsrfCookie,
+  parseCookies,
+  SESSION_COOKIE_NAMES,
+  setAuthSessionCookie,
+} from './securityMiddleware.ts';
 
 const ALLOWED_DOC_MIMES = new Set([
   'application/pdf',
@@ -73,7 +91,11 @@ const upload = multer({
     if (okExt || ALLOWED_DOC_MIMES.has(file.mimetype)) {
       cb(null, true);
     } else {
-      cb(new Error('Unsupported file format. Upload PDF, DOCX, XLSX, CSV, or TXT.'));
+      const err = new Error('Unsupported file format. Upload PDF, DOCX, XLSX, CSV, or TXT.') as Error & {
+        status: number;
+      };
+      err.status = 400;
+      cb(err);
     }
   },
 });
@@ -87,11 +109,19 @@ export interface AcademicRouterDeps {
     institutionId?: string;
     institutionName?: string;
   } | null>;
+  verifyGoogleIdToken: (
+    idToken: string
+  ) => Promise<{ uid: string; email?: string; name?: string; emailVerified?: boolean } | null>;
   rateLimit: (
     keyPrefix: string,
     maxRequests: number,
     windowMs: number
   ) => express.RequestHandler;
+}
+
+function resolveErrorStatus(err: unknown): number {
+  const status = (err as { status?: unknown })?.status;
+  return typeof status === 'number' && status >= 400 && status < 600 ? status : 500;
 }
 
 export function createAcademicRouter(deps: AcademicRouterDeps): Router {
@@ -121,7 +151,9 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
           institutionName: auth.institutionName || 'University Institution',
         });
       } catch (err) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
+        res
+          .status(resolveErrorStatus(err))
+          .json({ error: err instanceof Error ? err.message : 'Server error.' });
       }
     };
   }
@@ -137,8 +169,9 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     return async (req: Request, res: Response) => {
       try {
         const header = req.headers.authorization;
-        const token = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
-        const student = verifyStudentAccountToken(token);
+        const bearer = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
+        const cookieToken = parseCookies(req)[SESSION_COOKIE_NAMES.student] || null;
+        const student = verifyStudentAccountToken(bearer || cookieToken);
         if (!student) {
           res.status(401).json({
             error: 'Student authentication required. Sign in with your Student ID and password.',
@@ -154,13 +187,43 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         }
         await handler(req, res, student);
       } catch (err) {
-        res.status(500).json({ error: err instanceof Error ? err.message : 'Server error.' });
+        res
+          .status(resolveErrorStatus(err))
+          .json({ error: err instanceof Error ? err.message : 'Server error.' });
+      }
+    };
+  }
+
+  function requireParent(
+    handler: (
+      req: Request,
+      res: Response,
+      guardian: ParentGuardianPublic
+    ) => Promise<void> | void
+  ) {
+    return async (req: Request, res: Response) => {
+      try {
+        const header = req.headers.authorization;
+        const bearer = header?.startsWith('Bearer ') ? header.slice(7).trim() : null;
+        const cookieToken = parseCookies(req)[SESSION_COOKIE_NAMES.parent] || null;
+        const guardian = verifyParentSessionToken(bearer || cookieToken);
+        if (!guardian) {
+          res.status(401).json({
+            error: 'Parent / Guardian authentication required. Sign in with your Access Code and passcode.',
+          });
+          return;
+        }
+        await handler(req, res, guardian);
+      } catch (err) {
+        res
+          .status(resolveErrorStatus(err))
+          .json({ error: err instanceof Error ? err.message : 'Server error.' });
       }
     };
   }
 
   // =========================================================================
-  // 1. AUTHENTICATION (Institutional Student Identity)
+  // 1. AUTHENTICATION (Multi-Tenant Student Identity, Google SSO & Parent Portal)
   // =========================================================================
   router.get('/auth/providers', (_req, res) => {
     res.json({
@@ -168,38 +231,110 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         id: universityIdentityProvider.providerId,
         label: universityIdentityProvider.label,
         isInstitutionalSsoActive: universityIdentityProvider.isInstitutionalSsoActive,
-        supportedFutureProviders: ['Institutional OIDC', 'SAML 2.0', 'Authorized Moodle OAuth'],
+        supportedFutureProviders: ['Google Workspace SSO', 'Institutional OIDC', 'SAML 2.0'],
       },
     });
   });
 
-  router.post('/auth/student/login', deps.rateLimit('auth_student', 40, 60_000), (req, res) => {
-    const schema = z.object({
-      studentId: z.string().trim().min(2).max(40),
-      password: z.string().min(4).max(128),
-      institutionId: z.string().trim().max(64).optional(),
-    });
-    const parsed = schema.safeParse(req.body);
-    if (!parsed.success) {
-      res.status(400).json({ error: 'Student ID and password are both required.' });
-      return;
-    }
-    const result = authenticateStudentAccount(parsed.data);
-    if (!result) {
-      res.status(401).json({
-        error:
-          'Invalid Student ID or password. Student IDs alone cannot authenticate accounts.',
+  router.post(
+    '/auth/student/login',
+    deps.rateLimit('auth_student', 40, 60_000),
+    (req, res) => {
+      const schema = z.object({
+        studentId: z.string().trim().min(1).max(40),
+        password: z.string().min(4).max(128),
+        institutionId: z.string().trim().max(64).optional(),
+        institutionShortCode: z.string().trim().max(24).optional(),
       });
-      return;
+      const parsed = schema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Student ID and password are both required.' });
+        return;
+      }
+      const result = authenticateStudentAccount(parsed.data);
+      if (!result.ok) {
+        if (result.retryAfterSec) {
+          res.setHeader('Retry-After', String(result.retryAfterSec));
+        }
+        res.status(result.status).json({
+          ...(result.code ? { code: result.code } : {}),
+          ...(result.ambiguous ? { ambiguous: true } : {}),
+          error: result.error,
+        });
+        return;
+      }
+      setAuthSessionCookie(res, 'student', result.token);
+      const csrfToken = ensureCsrfCookie(req, res);
+      res.json({
+        ok: true,
+        token: result.token,
+        identity: result.identity,
+        csrfToken,
+      });
     }
-    res.json(result);
-  });
+  );
+
+  router.post(
+    '/auth/student/google-session',
+    deps.rateLimit('auth_student_google', 25, 60_000),
+    async (req, res) => {
+      try {
+        const authHeader = req.headers.authorization;
+        const headerToken =
+          typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+            ? authHeader.slice(7).trim()
+            : '';
+        const bodyToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+        const idToken = bodyToken || headerToken;
+        if (!idToken) {
+          res.status(400).json({ error: 'Firebase Google ID token is required.' });
+          return;
+        }
+        const fbUser = await deps.verifyGoogleIdToken(idToken);
+        if (!fbUser) {
+          res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
+          return;
+        }
+        const result = authenticateStudentWithGoogle({
+          email: fbUser.email,
+          emailVerified: fbUser.emailVerified,
+          institutionId:
+            typeof req.body?.institutionId === 'string' ? req.body.institutionId : undefined,
+          institutionShortCode:
+            typeof req.body?.institutionShortCode === 'string'
+              ? req.body.institutionShortCode
+              : undefined,
+        });
+        if (!result.ok) {
+          res.status(result.status).json({
+            ...(result.code ? { code: result.code } : {}),
+            ...(result.ambiguous ? { ambiguous: true } : {}),
+            error: result.error,
+          });
+          return;
+        }
+        setAuthSessionCookie(res, 'student', result.token);
+        const csrfToken = ensureCsrfCookie(req, res);
+        res.json({
+          ok: true,
+          token: result.token,
+          identity: result.identity,
+          csrfToken,
+        });
+      } catch (err) {
+        res
+          .status(resolveErrorStatus(err))
+          .json({ error: err instanceof Error ? err.message : 'Student Google SSO error.' });
+      }
+    }
+  );
 
   router.get(
     '/auth/student/me',
     requireStudent(
-      (_req, res, student) => {
-        res.json({ identity: student });
+      (req, res, student) => {
+        const csrfToken = ensureCsrfCookie(req, res);
+        res.json({ identity: student, csrfToken });
       },
       { allowMustChangePassword: true }
     )
@@ -225,17 +360,78 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
           newPassword: parsed.data.newPassword,
         });
         if (!result.ok) {
-          res.status(400).json({ error: result.error });
+          res.status(result.status ?? 400).json({ error: result.error });
           return;
         }
-        res.json(result);
+        setAuthSessionCookie(res, 'student', result.token);
+        const csrfToken = ensureCsrfCookie(req, res);
+        res.json({ ...result, csrfToken });
       },
       { allowMustChangePassword: true }
     )
   );
 
+  router.post(
+    '/auth/parent/login',
+    deps.rateLimit('auth_parent', 30, 60_000),
+    (req, res) => {
+      const schema = z.object({
+        accessCodeId: z.string().trim().min(3).max(32),
+        passcode: z.string().min(1).max(128).optional(),
+        password: z.string().min(1).max(128).optional(),
+        institutionId: z.string().trim().max(64).optional(),
+        institutionShortCode: z.string().trim().max(24).optional(),
+      });
+      const parsed = schema.safeParse(req.body);
+      const passcode = parsed.success ? parsed.data.passcode || parsed.data.password : '';
+      if (!parsed.success || !passcode) {
+        res.status(400).json({ error: 'Parent Access Code and passcode are required.' });
+        return;
+      }
+      const result = authenticateParentGuardian({
+        accessCodeId: parsed.data.accessCodeId,
+        passcode,
+        institutionId: parsed.data.institutionId,
+        institutionShortCode: parsed.data.institutionShortCode,
+      });
+      if (!result.ok) {
+        if (result.retryAfterSec) {
+          res.setHeader('Retry-After', String(result.retryAfterSec));
+        }
+        res.status(result.status).json({
+          ...(result.code ? { code: result.code } : {}),
+          ...(result.ambiguous ? { ambiguous: true } : {}),
+          error: result.error,
+        });
+        return;
+      }
+      setAuthSessionCookie(res, 'parent', result.token);
+      const csrfToken = ensureCsrfCookie(req, res);
+      res.json({
+        ok: true,
+        token: result.token,
+        identity: result.identity,
+        csrfToken,
+      });
+    }
+  );
+
+  router.get(
+    '/parent/overview',
+    requireParent((_req, res, guardian) => {
+      const overview = getParentPortalOverview(guardian.id);
+      if (!overview) {
+        res.status(403).json({
+          error: 'Parent Portal access is unavailable or inactive for this institution.',
+        });
+        return;
+      }
+      res.json(overview);
+    })
+  );
+
   // =========================================================================
-  // 2. PROFESSOR COURSE MANAGEMENT & AI SYLLABUS EXTRACTION
+  // 2. PROFESSOR COURSE MANAGEMENT, COLLABORATORS & AI SYLLABUS EXTRACTION
   // =========================================================================
   router.get(
     '/academic/courses',
@@ -278,6 +474,11 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         courseInput: {
           institutionId: prof.institutionId,
           institutionName: String(body.institutionName || prof.institutionName).trim(),
+          institutionType:
+            body.institutionType === 'school' || body.institutionType === 'university'
+              ? body.institutionType
+              : undefined,
+          gradeLevel: typeof body.gradeLevel === 'string' ? body.gradeLevel.trim() || undefined : undefined,
           faculty: String(body.faculty || '').trim(),
           department: String(body.department || '').trim(),
           programme: String(body.programme || '').trim(),
@@ -309,7 +510,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
                   createdAt: new Date().toISOString(),
                   approvedAt: new Date().toISOString(),
                   approvedBy: prof.displayName,
-                  sourceMethod: body.sourceMethod === 'ai_syllabus_import' ? 'ai_syllabus_import' : 'manual',
+                  sourceMethod:
+                    body.sourceMethod === 'ai_syllabus_import' ? 'ai_syllabus_import' : 'manual',
                   inconsistencies: Array.isArray(body.inconsistencies) ? body.inconsistencies : [],
                   changeSummary: 'Initial professor-approved course syllabus.',
                 },
@@ -376,7 +578,54 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     })
   );
 
-  // Link Live Diagnostic Quiz session as a child of a course
+  router.post(
+    '/academic/courses/:courseId/collaborators',
+    deps.rateLimit('course_collab', 30, 60_000),
+    requireProfessor((req, res, prof) => {
+      const schema = z.object({
+        staffId: z.string().trim().max(160).optional(),
+        email: z.string().trim().max(160).optional(),
+        role: z.enum(['co_teacher', 'ta_grader']).default('co_teacher'),
+      });
+      const parsed = schema.safeParse(req.body ?? {});
+      const identifier = parsed.success ? parsed.data.staffId || parsed.data.email : '';
+      if (!parsed.success || !identifier) {
+        res.status(400).json({ error: 'Provide collaborator staffId or institutional email.' });
+        return;
+      }
+      const result = addCourseCollaboratorByOwner({
+        courseId: req.params.courseId,
+        ownerUid: prof.uid,
+        ownerName: prof.displayName,
+        staffIdOrEmail: identifier,
+        role: parsed.data.role,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.status(201).json(result);
+    })
+  );
+
+  router.delete(
+    '/academic/courses/:courseId/collaborators/:staffId',
+    deps.rateLimit('course_collab', 30, 60_000),
+    requireProfessor((req, res, prof) => {
+      const result = removeCourseCollaboratorByOwner({
+        courseId: req.params.courseId,
+        ownerUid: prof.uid,
+        ownerName: prof.displayName,
+        targetStaffId: req.params.staffId,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json(result);
+    })
+  );
+
   router.post(
     '/academic/courses/:courseId/live-sessions',
     requireProfessor((req, res, prof) => {
@@ -403,7 +652,10 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
-    res.setHeader('Content-Disposition', 'attachment; filename="ConceptLens_Student_Roster_Template.xlsx"');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="ConceptLens_Student_Roster_Template.xlsx"'
+    );
     res.send(buf);
   });
 
@@ -415,6 +667,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         firstName: z.string().trim().min(1).max(80),
         lastName: z.string().trim().min(1).max(80),
         email: z.string().trim().max(160).optional(),
+        gradeLevel: z.string().trim().max(40).optional(),
+        homeroom: z.string().trim().max(60).optional(),
         groupName: z.string().trim().max(80).optional(),
         initialPassword: z.string().trim().max(128).optional(),
         mustChangePassword: z.boolean().optional(),
@@ -462,7 +716,7 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         mustChangePassword: parsed.data.mustChangePassword,
       });
       if (!result.ok) {
-        res.status(400).json({ error: result.error });
+        res.status(result.status ?? 400).json({ error: result.error });
         return;
       }
       res.json(result);
@@ -515,22 +769,26 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     requireProfessor((req, res, prof) => {
       const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
       let imported = 0;
-      for (const r of rows) {
-        if (r.status === 'valid') {
-          const resOne = enrollSingleStudent({
-            courseId: req.params.courseId,
-            professorUid: prof.uid,
-            professorName: prof.displayName,
-            studentId: String(r.studentId),
-            firstName: String(r.firstName),
-            lastName: String(r.lastName),
-            email: r.email,
-            groupName: r.groupName,
-          });
-          if (resOne.ok) imported += 1;
+      withTransaction(() => {
+        for (const r of rows) {
+          if (r.status === 'valid') {
+            const resOne = enrollSingleStudent({
+              courseId: req.params.courseId,
+              professorUid: prof.uid,
+              professorName: prof.displayName,
+              studentId: String(r.studentId),
+              firstName: String(r.firstName),
+              lastName: String(r.lastName),
+              email: r.email,
+              groupName: r.groupName,
+            });
+            if (resOne.ok) imported += 1;
+          }
         }
-      }
-      res.status(201).json({ imported, analytics: getCourseAnalytics(req.params.courseId, false) });
+      });
+      res
+        .status(201)
+        .json({ imported, analytics: getCourseAnalytics(req.params.courseId, false) });
     })
   );
 
@@ -557,6 +815,23 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     })
   );
 
+  router.delete(
+    '/academic/courses/:courseId/assessments/:assessmentId',
+    requireProfessor((req, res, prof) => {
+      const result = deleteDraftAssessment({
+        courseId: req.params.courseId,
+        assessmentId: req.params.assessmentId,
+        professorUid: prof.uid,
+        professorName: prof.displayName,
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ ok: true, analytics: getCourseAnalytics(req.params.courseId, false) });
+    })
+  );
+
   router.post(
     '/academic/courses/:courseId/assessments/analyze-document',
     deps.rateLimit('ai_exam', 10, 60_000),
@@ -568,7 +843,9 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         return;
       }
       if (!req.file) {
-        res.status(400).json({ error: 'Upload a professor-authored examination (PDF, DOCX, or TXT).' });
+        res
+          .status(400)
+          .json({ error: 'Upload a professor-authored examination (PDF, DOCX, or TXT).' });
         return;
       }
       const academicWeek = Number(req.body?.academicWeek) || bundle.course.currentWeek;
@@ -632,7 +909,10 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         res.status(404).json({ error: 'Assessment not found or access denied.' });
         return;
       }
-      res.json({ assessment: updated });
+      res.json({
+        assessment: updated,
+        analytics: getCourseAnalytics(req.params.courseId, false),
+      });
     })
   );
 
@@ -644,7 +924,10 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         res.status(404).json({ error: 'Course not found or access denied.' });
         return;
       }
-      const buf = generateAssessmentGradeTemplateXlsx(req.params.courseId, req.params.assessmentId);
+      const buf = generateAssessmentGradeTemplateXlsx(
+        req.params.courseId,
+        req.params.assessmentId
+      );
       if (!buf) {
         res.status(404).json({ error: 'Assessment not found.' });
         return;
@@ -716,6 +999,11 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
   router.post(
     '/academic/courses/:courseId/rubrics',
     requireProfessor((req, res, prof) => {
+      const parsed = SaveRubricInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid rubric payload structure.' });
+        return;
+      }
       const saved = saveRubric({
         courseId: req.params.courseId,
         professorUid: prof.uid,
@@ -723,10 +1011,15 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         rubric: req.body,
       });
       if (!saved) {
-        res.status(404).json({ error: 'Course not found or access denied.' });
+        res.status(400).json({
+          error:
+            'Could not save rubric. Ensure the target assessment belongs to this course and every criterion has positive maximum marks before approval.',
+        });
         return;
       }
-      res.status(201).json({ rubric: saved, analytics: getCourseAnalytics(req.params.courseId, false) });
+      res
+        .status(201)
+        .json({ rubric: saved, analytics: getCourseAnalytics(req.params.courseId, false) });
     })
   );
 
@@ -761,6 +1054,11 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
   router.post(
     '/academic/courses/:courseId/rubrics/evaluations',
     requireProfessor((req, res, prof) => {
+      const parsed = SaveRubricEvaluationSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({ error: 'Invalid rubric evaluation payload.' });
+        return;
+      }
       const saved = saveRubricEvaluation({
         courseId: req.params.courseId,
         professorUid: prof.uid,
@@ -768,7 +1066,10 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         evaluation: req.body,
       });
       if (!saved) {
-        res.status(404).json({ error: 'Course not found or access denied.' });
+        res.status(400).json({
+          error:
+            'Could not save rubric evaluation. Ensure criterion marks do not exceed criterion maximums.',
+        });
         return;
       }
       res.status(201).json({
@@ -799,7 +1100,8 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         category: 'report',
         actorUid: prof.uid,
         actorName: prof.displayName,
-        summary: 'Generated grounded AI commentary for Course Assessment Report (anonymized aggregate input).',
+        summary:
+          'Generated grounded AI commentary for Course Assessment Report (anonymized aggregate input).',
       });
       res.json({ commentary });
     })
@@ -835,7 +1137,7 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
       );
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="ConceptLens_${bundle.course.courseCode.replace(/\s+/g, '_')}_Report_${anonymized ? 'Anonymized' : 'Internal'}.xlsx"`
+        `attachment; filename="ConceptLens_${bundle.course.courseCode.replace(/[^A-Za-z0-9_-]/g, '_')}_Report_${anonymized ? 'Anonymized' : 'Internal'}.xlsx"`
       );
       res.send(buf);
     })
@@ -867,7 +1169,9 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         text: String(b.text ?? ''),
         maxMarks: Number(b.maxMarks),
         estimatedMinutes: Number(b.estimatedMinutes),
-        cloAllocations: typeof b.cloAllocations === 'object' && b.cloAllocations ? b.cloAllocations : {},
+        cloAllocations:
+          typeof b.cloAllocations === 'object' && b.cloAllocations ? b.cloAllocations : {},
+        chapterIds: Array.isArray(b.chapterIds) ? b.chapterIds.map(String) : undefined,
       });
       if (!result.ok) {
         res.status(400).json({ error: result.error });
@@ -877,12 +1181,44 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
     })
   );
 
+  router.patch(
+    '/academic/courses/:courseId/exercise-bank/:exerciseId',
+    requireProfessor((req, res, prof) => {
+      const b = req.body ?? {};
+      const result = updateBankExercise({
+        courseId: req.params.courseId,
+        professorUid: prof.uid,
+        exerciseId: req.params.exerciseId,
+        patch: {
+          ...(b.title !== undefined ? { title: String(b.title) } : {}),
+          ...(b.text !== undefined ? { text: String(b.text) } : {}),
+          ...(b.maxMarks !== undefined ? { maxMarks: Number(b.maxMarks) } : {}),
+          ...(b.estimatedMinutes !== undefined
+            ? { estimatedMinutes: Number(b.estimatedMinutes) }
+            : {}),
+          ...(typeof b.cloAllocations === 'object' && b.cloAllocations
+            ? { cloAllocations: b.cloAllocations }
+            : {}),
+          ...(Array.isArray(b.chapterIds) ? { chapterIds: b.chapterIds.map(String) } : {}),
+        },
+      });
+      if (!result.ok) {
+        res.status(result.status).json({ error: result.error });
+        return;
+      }
+      res.json({ exercise: result.exercise });
+    })
+  );
+
   router.post(
     '/academic/courses/:courseId/exercise-bank/import',
     requireProfessor((req, res, prof) => {
       const added = importExerciseBankFromAssessments(req.params.courseId, prof.uid);
       if (added === null) {
-        res.status(403).json({ error: 'Only the course professor can import exercises (sign in with professor credentials).' });
+        res.status(403).json({
+          error:
+            'Only authorized course educators can import exercises (sign in with educator credentials).',
+        });
         return;
       }
       res.json({ added });
@@ -910,8 +1246,17 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         return;
       }
       const ids = Array.isArray(req.body?.exerciseIds) ? req.body.exerciseIds.map(String) : [];
-      const clos = Array.isArray(req.body?.intendedCloIds) ? req.body.intendedCloIds.map(String) : [];
-      res.json({ check: checkBankSelection(req.params.courseId, ids, clos, Number(req.body?.timeLimitMinutes) || 0) });
+      const clos = Array.isArray(req.body?.intendedCloIds)
+        ? req.body.intendedCloIds.map(String)
+        : [];
+      res.json({
+        check: checkBankSelection(
+          req.params.courseId,
+          ids,
+          clos,
+          Number(req.body?.timeLimitMinutes) || 0
+        ),
+      });
     })
   );
 
@@ -924,7 +1269,9 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
         res.status(404).json({ error: 'Course not found or access denied.' });
         return;
       }
-      const clos: string[] = Array.isArray(req.body?.intendedCloIds) ? req.body.intendedCloIds.map(String) : [];
+      const clos: string[] = Array.isArray(req.body?.intendedCloIds)
+        ? req.body.intendedCloIds.map(String)
+        : [];
       const timeLimit = Number(req.body?.timeLimitMinutes);
       const targetMarks = req.body?.targetMarks ? Number(req.body.targetMarks) : null;
       if (!clos.length || !(timeLimit > 0)) {
@@ -952,7 +1299,12 @@ export function createAcademicRouter(deps: AcademicRouterDeps): Router {
       } catch (err) {
         aiNote = `AI unavailable (${err instanceof Error ? err.message.slice(0, 120) : 'error'}).`;
       }
-      const fallback = suggestBankSelectionDeterministic(req.params.courseId, clos, timeLimit, targetMarks);
+      const fallback = suggestBankSelectionDeterministic(
+        req.params.courseId,
+        clos,
+        timeLimit,
+        targetMarks
+      );
       res.json({
         source: 'deterministic',
         rationale: fallback.valid

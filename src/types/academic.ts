@@ -1,9 +1,17 @@
-export type UserRole = 'platform_admin' | 'institution_admin' | 'professor' | 'student';
+export type UserRole =
+  | 'platform_admin'
+  | 'institution_admin'
+  | 'academic_dean'
+  | 'professor'
+  | 'student'
+  | 'parent';
 
 export type AcademicLevel =
+  | 'Primary school'
+  | 'Middle school'
+  | 'Secondary school'
   | 'Undergraduate'
   | 'Graduate'
-  | 'Secondary school'
   | 'Vocational training'
   | 'Other';
 
@@ -13,13 +21,18 @@ export type EnrolmentStatus = 'active' | 'withdrawn' | 'inactive';
 
 export type AssessmentType =
   | 'test'
+  | 'quiz'
   | 'midterm'
   | 'final_exam'
   | 'assignment'
+  | 'homework'
+  | 'classwork'
   | 'case_study'
   | 'lab'
+  | 'practical'
   | 'project'
   | 'presentation'
+  | 'oral'
   | 'other';
 
 export type AssessmentStatus = 'draft' | 'scheduled' | 'completed' | 'graded';
@@ -185,10 +198,16 @@ export interface StudentProfile {
   firstName: string;
   lastName: string;
   email?: string;
-  accountStatus?: 'active' | 'suspended';
+  gradeLevel?: string;
+  homeroom?: string;
+  guardianName?: string;
+  guardianEmail?: string;
+  hasParentPortalAccess?: boolean;
+  accountStatus?: 'active' | 'suspended' | 'graduated' | 'archived';
   mustChangePassword?: boolean;
   tokenVersion?: number;
   hasConfiguredPassword?: boolean;
+  anonymizedAt?: string | null;
   isSyntheticDemo: boolean;
   demoArchetype?: 'improving' | 'persistent_gap' | 'insufficient_evidence' | 'consistently_strong' | 'standard' | 'withdrawn';
 }
@@ -197,7 +216,7 @@ export interface CourseEnrolment {
   id: string;
   courseId: string;
   studentUserId: string;
-  studentId: string; // String university ID
+  studentId: string; // String university/school ID
   status: EnrolmentStatus;
   enrolledAt: string;
   withdrawnAt?: string | null;
@@ -248,15 +267,24 @@ export interface AssessmentDocumentRef {
   isDemonstrationSample: boolean;
 }
 
+export interface AssessmentVersionSnapshot {
+  version: number;
+  items: AssessmentItem[];
+  maxMarks: number | null;
+  savedAt: string;
+}
+
 export interface CourseAssessment {
   id: string;
   courseId: string;
   version: number;
+  versionSnapshots?: Record<number, AssessmentVersionSnapshot>;
   name: string;
   type: AssessmentType;
   academicWeek: number;
   plannedDate?: string | null;
   actualDate?: string | null;
+  isScheduledVisibleToStudents?: boolean;
   chapterIds: string[];
   intendedCloIds: string[];
   maxMarks: number | null; // Sum of items or configured max
@@ -412,22 +440,32 @@ export interface CourseRecord {
   id: string;
   ownerId: string;
   ownerName: string;
+  collaborators?: Array<{
+    staffId: string;
+    fullName: string;
+    email: string;
+    role: 'co_teacher' | 'ta_grader';
+    addedAt: string;
+  }>;
   institutionId: string;
   institutionName: string;
+  institutionType?: 'university' | 'school';
+  gradeLevel?: string;
+  archived?: boolean;
   faculty: string;
   department: string;
   programme: string;
-  academicTerm: string; // e.g., "Fall 2026"
+  academicTerm: string; // e.g., "Fall 2026" or "Trimester 1"
   academicYear: string; // e.g., "2026–2027"
-  courseCode: string; // e.g., "MGT 440"
-  courseTitle: string; // e.g., "Entrepreneurship"
+  courseCode: string; // e.g., "MGT 440" or "MATH-8B"
+  courseTitle: string; // e.g., "Entrepreneurship" or "Grade 8 Mathematics"
   section: string;
   academicLevel: AcademicLevel;
-  courseType: string; // e.g., "Lecture"
+  courseType: string; // e.g., "Lecture" or "Homeroom Class"
   credits: number | null;
   teachingLanguage: string;
   prerequisites: string;
-  passingGrade: string; // e.g., "D (60–63)"
+  passingGrade: string; // e.g., "D (60–63)" or "60%"
   textbook?: string;
   description: string;
   objectives: string[];

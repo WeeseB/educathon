@@ -291,7 +291,10 @@ export const LiveClassroomPanel: React.FC<LiveClassroomPanelProps> = ({
                 <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
                   {session.code}
                 </span>{' '}
-                on any phone or laptop — no student login required.
+                on any phone or laptop
+                {session.requireAuthenticatedJoin
+                  ? ' — verified Student Portal sign-in is required for this session.'
+                  : ' — no student login required.'}
               </p>
             ) : (
               <ul className="mt-4 divide-y divide-slate-100 dark:divide-slate-800 max-h-64 overflow-y-auto">

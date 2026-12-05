@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -123,13 +123,32 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
   const [aiCount, setAiCount] = useState(3);
   const [aiDifficulty, setAiDifficulty] = useState<DifficultyLevel>('intermediate');
   const [aiType, setAiType] = useState<QuestionType>('misconception_focused');
-  const [aiObjectives, setAiObjectives] = useState('');
+  const [aiObjectives, setAiObjectives] = useState(
+    activeSession?.learningObjectives?.join('; ') || ''
+  );
   const [aiMaterial, setAiMaterial] = useState('');
   const [aiTargetConcepts, setAiTargetConcepts] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [draftQuestions, setDraftQuestions] = useState<DiagnosticQuestion[]>([]);
   const [savedDraftIds, setSavedDraftIds] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    if (!activeSession) return;
+    setSubject(activeSession.subject);
+    setTopic(activeSession.topic);
+    setEducationalLevel(activeSession.educationalLevel);
+    if (activeSession.learningObjectives[0]) {
+      setLearningObjective(activeSession.learningObjectives[0]);
+    }
+    setAddToActiveSession(true);
+    setAiSubject(activeSession.subject);
+    setAiTopic(activeSession.topic);
+    setAiLevel(activeSession.educationalLevel);
+    if (activeSession.learningObjectives.length > 0) {
+      setAiObjectives(activeSession.learningObjectives.join('; '));
+    }
+  }, [activeSession?.id]);
 
   const correctOption = options.find((o) => o.isCorrect) ?? options[0];
 
@@ -951,19 +970,39 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
                       {draft.options.map((opt, optIdx) => (
                         <div
                           key={opt.id}
-                          className={`p-3 rounded-lg border text-xs space-y-1 ${
+                          className={`p-3 rounded-lg border text-xs space-y-2 ${
                             opt.isCorrect
                               ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/20'
                               : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30'
                           }`}
                         >
-                          <div className="font-semibold text-slate-900 dark:text-slate-100">
-                            {String.fromCharCode(65 + optIdx)}. <MathText text={opt.text} />
-                            {opt.isCorrect ? ' (Correct)' : ''}
+                          <div className="flex items-center justify-between gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                            <span>
+                              Option {String.fromCharCode(65 + optIdx)}
+                              {opt.isCorrect ? ' · Correct' : ' · Distractor'}
+                            </span>
+                            {opt.misconceptionId && (
+                              <span className="font-mono text-[11px] text-indigo-700 dark:text-indigo-400">
+                                {opt.misconceptionId}
+                              </span>
+                            )}
                           </div>
-                          {opt.misconceptionId && (
-                            <div className="font-mono text-[11px] text-indigo-700 dark:text-indigo-400">
-                              {opt.misconceptionId}
+                          <input
+                            value={opt.text}
+                            disabled={isSaved}
+                            onChange={(e) =>
+                              updateDraft(draft.id, {
+                                options: draft.options.map((o) =>
+                                  o.id === opt.id ? { ...o, text: e.target.value } : o
+                                ),
+                              })
+                            }
+                            aria-label={`Draft ${idx + 1} Option ${String.fromCharCode(65 + optIdx)} text`}
+                            className="w-full px-2.5 py-1.5 text-xs rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                          />
+                          {opt.text.includes('$') && (
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                              Preview: <MathText text={opt.text} />
                             </div>
                           )}
                           {opt.reasoningPathway && (
@@ -973,6 +1012,18 @@ export const AssessmentCreatorPanel: React.FC<AssessmentCreatorPanelProps> = ({
                           )}
                         </div>
                       ))}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Edit Explanation
+                      </label>
+                      <input
+                        value={draft.explanation}
+                        disabled={isSaved}
+                        onChange={(e) => updateDraft(draft.id, { explanation: e.target.value })}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">

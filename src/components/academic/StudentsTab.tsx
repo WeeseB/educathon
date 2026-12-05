@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import {
   Check,
   ChevronDown,
@@ -6,12 +7,16 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  Info,
   KeyRound,
   Search,
+  ShieldCheck,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { getInstitutionTerminology } from '../../lib/institutionProfile';
 import { roundDisplay } from '../../lib/outcomeEngine';
 import { generateReadableTempPassword } from '../../lib/rbacPolicy';
 import type {
@@ -49,6 +54,9 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   getAuthHeaders,
   onRefresh,
 }) => {
+  const { isAdminAuthenticated } = useApp();
+  const terms = getInstitutionTerminology(course.institutionType);
+
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'withdrawn'>('all');
   const [selectedStudentUid, setSelectedStudentUid] = useState<string | null>(null);
@@ -70,6 +78,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   const [copiedCred, setCopiedCred] = useState(false);
   const [resetPwValue, setResetPwValue] = useState('');
   const [showResetPwBox, setShowResetPwBox] = useState(false);
+  const [editGroupValue, setEditGroupValue] = useState('');
   const [formMsg, setFormMsg] = useState<string | null>(null);
 
   // Roster Excel import preview
@@ -81,6 +90,19 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
     duplicateCount: number;
   } | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Reset course-scoped UI state when switching courses
+  useEffect(() => {
+    setSelectedStudentUid(null);
+    setExpandedEvidenceClo(null);
+    setImportPreview(null);
+    setFormMsg(null);
+    setIssuedCredentialNotice(null);
+    setShowAddForm(false);
+    setShowResetPwBox(false);
+    setResetPwValue('');
+    setSearch('');
+  }, [course.id]);
 
   const studentByUid = new Map(students.map((s) => [s.userId, s]));
 
@@ -137,7 +159,11 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
     }
   };
 
-  const handleResetStudentPassword = async (studentUserId: string, studentId: string, fullName: string) => {
+  const handleIssueInitialStudentPassword = async (
+    studentUserId: string,
+    studentId: string,
+    fullName: string
+  ) => {
     const pw = resetPwValue.trim();
     if (!pw) return;
     setFormMsg(null);
@@ -153,13 +179,13 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         }
       );
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not reset student password.');
+      if (!res.ok) throw new Error(data.error || 'Could not issue initial student password.');
       setIssuedCredentialNotice({ studentId, fullName, password: pw });
       setResetPwValue('');
       setShowResetPwBox(false);
       await onRefresh();
     } catch (err) {
-      setFormMsg(err instanceof Error ? err.message : 'Password reset failed.');
+      setFormMsg(err instanceof Error ? err.message : 'Initial password setup failed.');
     } finally {
       setBusy(false);
     }
@@ -190,6 +216,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
   const commitRosterImport = async () => {
     if (!importPreview) return;
     setBusy(true);
+    setFormMsg(null);
     try {
       const headers = await getAuthHeaders();
       const res = await fetch(`/api/academic/courses/${course.id}/students/import/commit`, {
@@ -197,32 +224,83 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ rows: importPreview.rows }),
       });
-      if (res.ok) {
-        setImportPreview(null);
-        await onRefresh();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not commit roster import.');
       }
+      setImportPreview(null);
+      await onRefresh();
+    } catch (err) {
+      setFormMsg(err instanceof Error ? err.message : 'Roster import commit failed.');
     } finally {
       setBusy(false);
     }
   };
 
-  const toggleEnrolmentStatus = async (enrol: CourseEnrolment, nextStatus: CourseEnrolment['status']) => {
-    const headers = await getAuthHeaders();
-    await fetch(`/api/academic/courses/${course.id}/enrolments/${enrol.id}`, {
-      method: 'PATCH',
-      headers: { ...headers, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    });
-    await onRefresh();
+  const toggleEnrolmentStatus = async (
+    enrol: CourseEnrolment,
+    nextStatus: CourseEnrolment['status'],
+    nextGroupName?: string
+  ) => {
+    setFormMsg(null);
+    setBusy(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`/api/academic/courses/${course.id}/enrolments/${enrol.id}`, {
+        method: 'PATCH',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status: nextStatus,
+          ...(nextGroupName !== undefined ? { groupName: nextGroupName } : {}),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not update enrolment status.');
+      }
+      await onRefresh();
+    } catch (err) {
+      setFormMsg(err instanceof Error ? err.message : 'Failed to update student enrolment.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const selectedSummary = selectedStudentUid
     ? analytics.studentSummaries[selectedStudentUid]
     : null;
   const selectedProfile = selectedStudentUid ? studentByUid.get(selectedStudentUid) : null;
+  const selectedEnrolment = selectedStudentUid
+    ? enrolments.find((e) => e.studentUserId === selectedStudentUid) ?? null
+    : null;
+
+  useEffect(() => {
+    setEditGroupValue(selectedEnrolment?.groupName || '');
+    setShowResetPwBox(false);
+    setResetPwValue('');
+  }, [selectedStudentUid, selectedEnrolment?.groupName]);
 
   return (
     <div className="space-y-5">
+      {/* Credential Governance Notice */}
+      <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 px-4 py-3 text-xs text-slate-700 dark:text-slate-300 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-start gap-2">
+          <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Portal Credential Governance:</strong> Institution IT Administrators can issue,
+            reset, and bulk-export student &amp; parent/guardian portal credentials centrally in{' '}
+            {isAdminAuthenticated ? (
+              <Link to="/admin" className="font-semibold text-indigo-700 dark:text-indigo-300 underline">
+                IT Admin Console (/admin)
+              </Link>
+            ) : (
+              <code className="font-mono text-[11px]">/admin</code>
+            )}
+            . Educators can set an initial one-time password only for newly added passwordless students.
+          </span>
+        </div>
+      </div>
+
       {/* Toolbar */}
       <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
@@ -231,7 +309,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search by Student ID or name..."
+              placeholder={`Search by ${terms.studentIdLabel} or name...`}
               className="pl-9 pr-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs sm:text-sm w-60"
             />
           </div>
@@ -254,16 +332,17 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
             <Download className="w-3.5 h-3.5" />
             Roster Template (.xlsx)
           </a>
-          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-1">
             <FileSpreadsheet className="w-3.5 h-3.5 text-teal-600" />
             Import XLSX / CSV
             <input
               type="file"
               accept=".xlsx,.xls,.csv"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => {
                 const f = e.target.files?.[0];
                 if (f) void handleRosterFileUpload(f);
+                e.target.value = '';
               }}
             />
           </label>
@@ -279,7 +358,10 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
       </div>
 
       {formMsg && (
-        <div className="rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300">
+        <div
+          role="alert"
+          className="rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 p-3 text-xs text-rose-700 dark:text-rose-300"
+        >
           {formMsg}
         </div>
       )}
@@ -288,10 +370,10 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
         <div className="rounded-xl border border-teal-300 dark:border-teal-800 bg-teal-50/70 dark:bg-teal-950/30 p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
           <div>
             <p className="font-semibold text-teal-950 dark:text-teal-200">
-              Temporary Student Portal Credentials Issued — {issuedCredentialNotice.fullName}
+              Initial Student Portal Credentials Issued — {issuedCredentialNotice.fullName}
             </p>
             <p className="mt-0.5 text-teal-900 dark:text-teal-300 font-mono">
-              Student ID: <strong>{issuedCredentialNotice.studentId}</strong> · Temporary Password:{' '}
+              {terms.studentIdLabel}: <strong>{issuedCredentialNotice.studentId}</strong> · Initial Password:{' '}
               <strong>{issuedCredentialNotice.password}</strong> (must change on first sign-in)
             </p>
           </div>
@@ -300,7 +382,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               type="button"
               onClick={() => {
                 void navigator.clipboard?.writeText(
-                  `Student ID: ${issuedCredentialNotice.studentId}\nTemporary Password: ${issuedCredentialNotice.password}`
+                  `${terms.studentIdLabel}: ${issuedCredentialNotice.studentId}\nTemporary Password: ${issuedCredentialNotice.password}`
                 );
                 setCopiedCred(true);
                 setTimeout(() => setCopiedCred(false), 2000);
@@ -333,34 +415,34 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               required
               value={newStudentId}
               onChange={(e) => setNewStudentId(e.target.value)}
-              placeholder="Student ID (e.g. 002026099)"
-              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 font-mono"
+              placeholder={`${terms.studentIdLabel} (e.g. 002026099)`}
+              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 font-mono bg-white dark:bg-slate-950"
             />
             <input
               required
               value={newFirstName}
               onChange={(e) => setNewFirstName(e.target.value)}
               placeholder="First name"
-              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700"
+              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
             <input
               required
               value={newLastName}
               onChange={(e) => setNewLastName(e.target.value)}
               placeholder="Last name"
-              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700"
+              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
             <input
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               placeholder="Institutional email (opt)"
-              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700"
+              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
             <input
               value={newGroup}
               onChange={(e) => setNewGroup(e.target.value)}
               placeholder="Project group (opt)"
-              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700"
+              className="px-2.5 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950"
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -368,8 +450,8 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               <input
                 value={newInitialPassword}
                 onChange={(e) => setNewInitialPassword(e.target.value)}
-                placeholder="Initial portal password (opt, 8+ chars)"
-                className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 font-mono w-64"
+                placeholder="Initial password for new student (opt, 8+ chars)"
+                className="px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 font-mono w-72 bg-white dark:bg-slate-950"
               />
               <button
                 type="button"
@@ -377,7 +459,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium"
               >
                 <KeyRound className="w-3.5 h-3.5 text-teal-600" />
-                Generate Temp Password
+                Generate Initial Password
               </button>
             </div>
             <button
@@ -385,7 +467,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               disabled={busy}
               className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold cursor-pointer"
             >
-              Add to Course
+              Add to {terms.courseSingular}
             </button>
           </div>
         </form>
@@ -394,7 +476,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
       {/* Excel Roster Import Preview */}
       {importPreview && (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-teal-300 dark:border-teal-800 p-4 space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="font-display font-bold text-sm">
                 Roster Import Preview — {importPreview.fileName}
@@ -408,7 +490,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               <button
                 type="button"
                 onClick={() => setImportPreview(null)}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs cursor-pointer"
+                className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs cursor-pointer"
               >
                 Cancel
               </button>
@@ -427,7 +509,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               <thead className="bg-slate-50 dark:bg-slate-800">
                 <tr>
                   <th className="p-2">Row</th>
-                  <th className="p-2">Student ID</th>
+                  <th className="p-2">{terms.studentIdLabel}</th>
                   <th className="p-2">Name</th>
                   <th className="p-2">Status</th>
                 </tr>
@@ -442,9 +524,9 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                     </td>
                     <td className="p-2">
                       {r.status === 'valid' ? (
-                        <span className="text-teal-700 font-semibold">Valid</span>
+                        <span className="text-teal-700 dark:text-teal-300 font-semibold">Valid</span>
                       ) : (
-                        <span className="text-rose-600">{r.issue || r.status}</span>
+                        <span className="text-rose-600 dark:text-rose-300">{r.issue || r.status}</span>
                       )}
                     </td>
                   </tr>
@@ -466,10 +548,10 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400">
                 <tr>
-                  <th className="px-4 py-2.5 font-semibold">Student ID</th>
+                  <th className="px-4 py-2.5 font-semibold">{terms.studentIdLabel}</th>
                   <th className="px-4 py-2.5 font-semibold">Student Name</th>
                   <th className="px-4 py-2.5 font-semibold">Group</th>
-                  <th className="px-4 py-2.5 font-semibold">CLOs Met (Latest)</th>
+                  <th className="px-4 py-2.5 font-semibold">{terms.outcomeCodePrefix}s Met (Latest)</th>
                   <th className="px-4 py-2.5 font-semibold">Status</th>
                   <th className="px-4 py-2.5 font-semibold text-right">Profile</th>
                 </tr>
@@ -486,7 +568,11 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                   return (
                     <tr
                       key={enrol.id}
-                      className={isSel ? 'bg-indigo-50/60 dark:bg-indigo-950/30' : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'}
+                      className={
+                        isSel
+                          ? 'bg-indigo-50/60 dark:bg-indigo-950/30'
+                          : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
+                      }
                     >
                       <td className="px-4 py-2.5 font-mono text-xs">{enrol.studentId}</td>
                       <td className="px-4 py-2.5 font-medium">
@@ -500,6 +586,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                       </td>
                       <td className="px-4 py-2.5">
                         <select
+                          disabled={busy}
                           value={enrol.status}
                           onChange={(e) =>
                             void toggleEnrolmentStatus(
@@ -531,17 +618,17 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
           </div>
         </div>
 
-        {/* Individual Student Profile Panel (Section 48) */}
+        {/* Individual Student Profile Panel */}
         {selectedSummary && (
           <div className="xl:col-span-5 bg-white dark:bg-slate-900 rounded-xl border border-indigo-200 dark:border-indigo-900 p-5 space-y-4">
             <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
               <div>
                 <div className="flex items-center gap-2">
-                  <Users className="w-4 h-4 text-indigo-700" />
+                  <Users className="w-4 h-4 text-indigo-700 dark:text-indigo-400" />
                   <h3 className="font-display font-bold text-base">{selectedSummary.fullName}</h3>
                 </div>
                 <p className="font-mono text-xs text-slate-500 mt-0.5">
-                  Student ID: {selectedSummary.studentId}
+                  {terms.studentIdLabel}: {selectedSummary.studentId}
                   {selectedProfile?.email ? ` • ${selectedProfile.email}` : ''}
                 </p>
               </div>
@@ -558,47 +645,95 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
               </button>
             </div>
 
-            {/* Student Portal Access Credential Action */}
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-700 dark:text-slate-200">
-                  Student Portal Access ({selectedProfile?.hasConfiguredPassword ? 'Password Configured' : 'No Password Issued Yet'})
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowResetPwBox((v) => !v);
-                    if (!resetPwValue) setResetPwValue(generateReadableTempPassword());
-                  }}
-                  className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300 hover:underline"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {selectedProfile?.hasConfiguredPassword ? 'Reset Password' : 'Issue Password'}
-                </button>
-              </div>
-              {showResetPwBox && selectedStudentUid && (
-                <div className="flex items-center gap-2 pt-1">
+            {/* Project Group Assignment */}
+            {selectedEnrolment && (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <label className="font-semibold text-slate-700 dark:text-slate-200">
+                  Project Group:
+                </label>
+                <div className="flex items-center gap-2">
                   <input
-                    value={resetPwValue}
-                    onChange={(e) => setResetPwValue(e.target.value)}
-                    placeholder="Temporary password (8+ chars)"
-                    className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                    value={editGroupValue}
+                    onChange={(e) => setEditGroupValue(e.target.value)}
+                    placeholder="e.g. Team Alpha"
+                    className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs w-36"
                   />
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || editGroupValue.trim() === (selectedEnrolment.groupName || '')}
                     onClick={() =>
-                      void handleResetStudentPassword(
-                        selectedStudentUid,
-                        selectedSummary.studentId,
-                        selectedSummary.fullName
+                      void toggleEnrolmentStatus(
+                        selectedEnrolment,
+                        selectedEnrolment.status,
+                        editGroupValue.trim()
                       )
                     }
-                    className="px-3 py-1.5 rounded bg-indigo-950 dark:bg-indigo-600 text-white font-semibold whitespace-nowrap"
+                    className="px-2.5 py-1 rounded bg-indigo-950 dark:bg-indigo-600 text-white font-semibold disabled:opacity-40 cursor-pointer"
                   >
-                    Save
+                    Save Group
                   </button>
                 </div>
+              </div>
+            )}
+
+            {/* Student Portal Access Credential Action (Initial Password ONLY for passwordless students) */}
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3 space-y-2 text-xs">
+              {selectedProfile?.hasConfiguredPassword ? (
+                <div className="flex items-start gap-2 text-slate-600 dark:text-slate-300">
+                  <ShieldCheck className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-slate-800 dark:text-white">
+                      Portal Account Active
+                    </span>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                      Password resets and bulk credential exports are managed by your Institution IT
+                      Administrator in <code className="font-mono">/admin</code>.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      Student Portal Access (No Password Issued Yet)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowResetPwBox((v) => !v);
+                        if (!resetPwValue) setResetPwValue(generateReadableTempPassword());
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-indigo-700 dark:text-indigo-300 hover:underline cursor-pointer"
+                    >
+                      <KeyRound className="w-3.5 h-3.5" />
+                      Issue Initial Password
+                    </button>
+                  </div>
+                  {showResetPwBox && selectedStudentUid && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        value={resetPwValue}
+                        onChange={(e) => setResetPwValue(e.target.value)}
+                        placeholder="Initial password (8+ chars)"
+                        className="flex-1 px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 font-mono"
+                      />
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleIssueInitialStudentPassword(
+                            selectedStudentUid,
+                            selectedSummary.studentId,
+                            selectedSummary.fullName
+                          )
+                        }
+                        className="px-3 py-1.5 rounded bg-indigo-950 dark:bg-indigo-600 text-white font-semibold whitespace-nowrap cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -621,7 +756,9 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
                   <span className="font-mono font-bold tabular-nums">
                     {as.percent !== null
                       ? `${roundDisplay(as.earnedMarks, 1)}/${as.maxMarks} (${roundDisplay(as.percent)}%)`
-                      : as.status}
+                      : as.status === 'not_graded'
+                        ? '— Not graded'
+                        : as.status}
                   </span>
                 </div>
               ))}
@@ -630,7 +767,7 @@ export const StudentsTab: React.FC<StudentsTabProps> = ({
             {/* CLO Evidence Drill-Down */}
             <div className="space-y-2">
               <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                CLO Performance & Exercise-Level Provenance
+                {terms.outcomeCodePrefix} Performance &amp; Exercise-Level Provenance
               </h4>
               {Object.values(selectedSummary.cloMap).map((c) => {
                 const open = expandedEvidenceClo === c.cloId;

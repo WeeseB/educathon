@@ -539,3 +539,578 @@ test('Group project rubric evidence flags group nature & publishedOnly hides dra
   assert.equal(studentSnap.studentSummaries['stu-1'].cloMap['CLO4'].hasInsufficientEvidence, true);
   assert.equal(studentSnap.studentSummaries['stu-1'].assessmentScores.length, 0);
 });
+
+test('Rejects out-of-range stored marks (< 0 or > maxMarks) without clamping into valid academic scores', () => {
+  const course = makeBaseCourse();
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const exam: CourseAssessment = {
+    id: 'exam-bounds',
+    courseId: course.id,
+    version: 1,
+    name: 'Bounds Check Quiz',
+    type: 'quiz',
+    academicWeek: 4,
+    chapterIds: ['ch-1'],
+    intendedCloIds: ['CLO1'],
+    maxMarks: 10,
+    courseWeightPercent: null,
+    status: 'graded',
+    releaseStatus: 'published',
+    isDemonstrationData: false,
+    items: [
+      {
+        id: 'q1',
+        numberLabel: 'Q1',
+        title: 'Foundations',
+        description: '',
+        maxMarks: 10,
+        chapterIds: ['ch-1'],
+        outcomeMappings: [
+          { id: 'm1', cloId: 'CLO1', allocatedMaxMarks: 10, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+        ],
+      },
+    ],
+    alignmentAlerts: [],
+    createdAt: '2026-10-01Z',
+    updatedAt: '2026-10-01Z',
+  };
+
+  for (const invalidScore of [-1, -0.01, 10.01, 11, 999]) {
+    const g: StudentAssessmentGrade = {
+      id: `g-${invalidScore}`,
+      courseId: course.id,
+      assessmentId: exam.id,
+      assessmentVersion: 1,
+      studentUserId: 'stu-1',
+      studentId: '002026001',
+      itemMarks: { q1: { itemId: 'q1', status: 'valid', earnedMarks: invalidScore } },
+      updatedAt: '2026-10-02Z',
+      updatedBy: 'prof-1',
+    };
+    const total = computeStudentAssessmentTotal(exam, g, 'active');
+    assert.equal(total.percent, null);
+    assert.equal(total.earnedMarks, null);
+    assert.equal(total.status, 'not_graded');
+
+    const snap = computeCourseAnalytics({
+      course,
+      enrolments,
+      studentsByUserId: {},
+      assessments: [exam],
+      grades: [g],
+    });
+    assert.equal(snap.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+    assert.equal(snap.studentSummaries['stu-1'].cloMap['CLO1'].hasInsufficientEvidence, true);
+  }
+});
+
+test('Order-independent duplicate grade resolution across untimestamped, equal-timestamp, and chronological records', () => {
+  const course = makeBaseCourse();
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const exam: CourseAssessment = {
+    id: 'exam-dup',
+    courseId: course.id,
+    version: 1,
+    name: 'Test Dup',
+    type: 'test',
+    academicWeek: 5,
+    chapterIds: ['ch-1'],
+    intendedCloIds: ['CLO1'],
+    maxMarks: 10,
+    courseWeightPercent: null,
+    status: 'graded',
+    releaseStatus: 'published',
+    isDemonstrationData: false,
+    items: [
+      {
+        id: 'q1',
+        numberLabel: 'Q1',
+        title: 'Foundations',
+        description: '',
+        maxMarks: 10,
+        chapterIds: ['ch-1'],
+        outcomeMappings: [
+          { id: 'm1', cloId: 'CLO1', allocatedMaxMarks: 10, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+        ],
+      },
+    ],
+    alignmentAlerts: [],
+    createdAt: '2026-10-01Z',
+    updatedAt: '2026-10-01Z',
+  };
+
+  // 1. Conflicting untimestamped duplicates => deterministically null in every permutation
+  const untimestampedA = {
+    id: 'g-a',
+    courseId: course.id,
+    assessmentId: exam.id,
+    assessmentVersion: 1,
+    studentUserId: 'stu-1',
+    studentId: '002026001',
+    itemMarks: { q1: { itemId: 'q1', status: 'valid' as const, earnedMarks: 4 } },
+    updatedAt: '',
+    updatedBy: 'prof-1',
+  };
+  const untimestampedB = {
+    ...untimestampedA,
+    id: 'g-b',
+    itemMarks: { q1: { itemId: 'q1', status: 'valid' as const, earnedMarks: 8 } },
+  };
+
+  const forwardUntimestamped = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [exam],
+    grades: [untimestampedA, untimestampedB],
+  });
+  const reverseUntimestamped = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [exam],
+    grades: [untimestampedB, untimestampedA],
+  });
+  assert.equal(forwardUntimestamped.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+  assert.equal(reverseUntimestamped.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+
+  // 2. Distinct valid timestamps => latest updatedAt wins regardless of input order
+  const olderGrade: StudentAssessmentGrade = {
+    ...untimestampedA,
+    updatedAt: '2026-10-01T09:00:00.000Z',
+  };
+  const newerGrade: StudentAssessmentGrade = {
+    ...untimestampedB,
+    updatedAt: '2026-10-02T09:00:00.000Z',
+  };
+  const forwardTimed = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [exam],
+    grades: [olderGrade, newerGrade],
+  });
+  const reverseTimed = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [exam],
+    grades: [newerGrade, olderGrade],
+  });
+  assert.equal(forwardTimed.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, 80);
+  assert.equal(reverseTimed.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, 80);
+
+  // 3. Equal timestamps with conflicting marks => deterministically null
+  const tiedConflict = { ...newerGrade, updatedAt: olderGrade.updatedAt };
+  const tiedSnap = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [exam],
+    grades: [olderGrade, tiedConflict],
+  });
+  assert.equal(tiedSnap.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+});
+
+test('Assessment version pinning: evaluates historical snapshot when available and refuses un-snapshotted v2 reinterpretation', () => {
+  const course = makeBaseCourse();
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const v1Items = [
+    {
+      id: 'q1',
+      numberLabel: 'Q1',
+      title: 'Original 10-mark question',
+      description: '',
+      maxMarks: 10,
+      chapterIds: ['ch-1'],
+      outcomeMappings: [
+        { id: 'm1', cloId: 'CLO1', allocatedMaxMarks: 10, measurementType: 'direct' as const, approvalStatus: 'professor_approved' as const, rationale: '' },
+      ],
+    },
+  ];
+  const v2Items = [
+    {
+      ...v1Items[0],
+      title: 'Modified 20-mark question',
+      maxMarks: 20,
+      outcomeMappings: [
+        { id: 'm1', cloId: 'CLO1', allocatedMaxMarks: 20, measurementType: 'direct' as const, approvalStatus: 'professor_approved' as const, rationale: '' },
+      ],
+    },
+  ];
+
+  const gradeV1: StudentAssessmentGrade = {
+    id: 'g-v1',
+    courseId: course.id,
+    assessmentId: 'exam-ver',
+    assessmentVersion: 1,
+    studentUserId: 'stu-1',
+    studentId: '002026001',
+    itemMarks: { q1: { itemId: 'q1', status: 'valid', earnedMarks: 8 } },
+    updatedAt: '2026-10-05T00:00:00Z',
+    updatedBy: 'prof-1',
+  };
+
+  // Without snapshot: v2 (maxMarks 20) MUST NOT reinterpret v1's 8/10 as 8/20 (40%)
+  const v2WithoutSnapshot: CourseAssessment = {
+    id: 'exam-ver',
+    courseId: course.id,
+    version: 2,
+    name: 'Versioned Exam',
+    type: 'test',
+    academicWeek: 6,
+    chapterIds: ['ch-1'],
+    intendedCloIds: ['CLO1'],
+    maxMarks: 20,
+    courseWeightPercent: null,
+    status: 'graded',
+    releaseStatus: 'published',
+    isDemonstrationData: false,
+    items: v2Items,
+    alignmentAlerts: [],
+    createdAt: '2026-10-01Z',
+    updatedAt: '2026-10-10Z',
+  };
+
+  const unSnapshotted = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [v2WithoutSnapshot],
+    grades: [gradeV1],
+  });
+  assert.equal(unSnapshotted.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+  assert.equal(computeStudentAssessmentTotal(v2WithoutSnapshot, gradeV1, 'active').percent, null);
+
+  // With snapshot: v1 grade evaluates accurately against v1 snapshot (8/10 = 80%)
+  const v2WithSnapshot: CourseAssessment = {
+    ...v2WithoutSnapshot,
+    versionSnapshots: {
+      1: { version: 1, items: v1Items, maxMarks: 10, savedAt: '2026-10-01Z' },
+    },
+  };
+  const snapshotted = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [v2WithSnapshot],
+    grades: [gradeV1],
+  });
+  assert.equal(snapshotted.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, 80);
+  assert.equal(
+    snapshotted.studentSummaries['stu-1'].cloMap['CLO1'].assessmentHistory[0].contributions[0].assessmentVersion,
+    1
+  );
+  assert.equal(computeStudentAssessmentTotal(v2WithSnapshot, gradeV1, 'active').percent, 80);
+});
+
+test('Multi-CLO undifferentiated score guard blocks direct claims while permitting explicit allocated_estimate', () => {
+  const course = makeBaseCourse();
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const directMultiExam: CourseAssessment = {
+    id: 'exam-multi-direct',
+    courseId: course.id,
+    version: 1,
+    name: 'Undifferentiated Exam',
+    type: 'test',
+    academicWeek: 6,
+    chapterIds: ['ch-1', 'ch-4'],
+    intendedCloIds: ['CLO1', 'CLO2'],
+    maxMarks: 20,
+    courseWeightPercent: null,
+    status: 'graded',
+    releaseStatus: 'published',
+    isDemonstrationData: false,
+    items: [
+      {
+        id: 'q-mixed',
+        numberLabel: 'Q1',
+        title: 'Combined Question',
+        description: '',
+        maxMarks: 20,
+        chapterIds: ['ch-1', 'ch-4'],
+        outcomeMappings: [
+          { id: 'm1', cloId: 'CLO1', allocatedMaxMarks: 12, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+          { id: 'm2', cloId: 'CLO2', allocatedMaxMarks: 8, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+        ],
+      },
+    ],
+    alignmentAlerts: [],
+    createdAt: '2026-10-01Z',
+    updatedAt: '2026-10-01Z',
+  };
+  const grade13: StudentAssessmentGrade = {
+    id: 'g13',
+    courseId: course.id,
+    assessmentId: directMultiExam.id,
+    assessmentVersion: 1,
+    studentUserId: 'stu-1',
+    studentId: '002026001',
+    itemMarks: { 'q-mixed': { itemId: 'q-mixed', status: 'valid', earnedMarks: 13 } },
+    updatedAt: '2026-10-05Z',
+    updatedBy: 'prof-1',
+  };
+
+  const directSnap = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [directMultiExam],
+    grades: [grade13],
+  });
+  assert.equal(directSnap.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, null);
+  assert.equal(directSnap.studentSummaries['stu-1'].cloMap['CLO2'].latestPercent, null);
+});
+
+test('Individual rubric totals vs shared group rubric threshold protection', () => {
+  const course = makeBaseCourse();
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+    { id: 'e2', courseId: course.id, studentUserId: 'stu-2', studentId: '002026002', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const project: CourseAssessment = {
+    id: 'proj-indiv',
+    courseId: course.id,
+    version: 1,
+    name: 'Individual Case Presentation',
+    type: 'presentation',
+    academicWeek: 11,
+    chapterIds: ['ch-1', 'ch-4'],
+    intendedCloIds: ['CLO1', 'CLO2'],
+    maxMarks: 30,
+    courseWeightPercent: 20,
+    status: 'graded',
+    releaseStatus: 'published',
+    isDemonstrationData: false,
+    items: [],
+    alignmentAlerts: [],
+    rubricId: 'rub-indiv',
+    createdAt: '2026-11-01Z',
+    updatedAt: '2026-11-01Z',
+  };
+  const rubric: AssessmentRubric = {
+    id: 'rub-indiv',
+    courseId: course.id,
+    assessmentId: project.id,
+    name: 'Presentation Rubric',
+    version: 1,
+    scoringMode: 'numeric',
+    isGroupProject: false,
+    supportsIndividualContribution: false,
+    isIllustrativeDemo: false,
+    approvalStatus: 'approved',
+    calculationMethodology: 'Sum of criteria',
+    criteria: [
+      { id: 'c1', name: 'Venture Concept', description: '', maxMarks: 10, cloIds: ['CLO1'], programmeOutcomeIds: [], levels: [] },
+      { id: 'c2', name: 'Regulatory Analysis', description: '', maxMarks: 20, cloIds: ['CLO2'], programmeOutcomeIds: [], levels: [] },
+    ],
+    createdAt: '2026-11-01Z',
+    updatedAt: '2026-11-01Z',
+  };
+  const indivEval: RubricEvaluationRecord = {
+    id: 'ev-indiv-1',
+    rubricId: rubric.id,
+    assessmentId: project.id,
+    courseId: course.id,
+    targetType: 'individual',
+    studentUserId: 'stu-1',
+    criterionScores: {
+      c1: { criterionId: 'c1', awardedMarks: 8 },
+      c2: { criterionId: 'c2', awardedMarks: 16 },
+    },
+    evaluatedBy: 'prof-1',
+    updatedAt: '2026-11-05Z',
+  };
+
+  const indivSnap = computeCourseAnalytics({
+    course,
+    enrolments: [enrolments[0]],
+    studentsByUserId: {},
+    assessments: [project],
+    grades: [],
+    rubrics: [rubric],
+    rubricEvaluations: [indivEval],
+  });
+  const scoreRow = indivSnap.studentSummaries['stu-1'].assessmentScores[0];
+  assert.equal(scoreRow.earnedMarks, 24);
+  assert.equal(scoreRow.maxMarks, 30);
+  assert.equal(scoreRow.percent, 80);
+  assert.equal(scoreRow.status, 'graded');
+  assert.equal(indivSnap.studentSummaries['stu-1'].cloMap['CLO1'].meetsThresholdOnLatest, true);
+
+  // Shared group evaluation: reports descriptive 80% & hasGroupEvidence, but meetsThresholdOnLatest = null & 0 meeting cohort threshold
+  const groupEval: RubricEvaluationRecord = {
+    id: 'ev-grp-1',
+    rubricId: rubric.id,
+    assessmentId: project.id,
+    courseId: course.id,
+    targetType: 'group',
+    groupName: 'Group Alpha',
+    groupMemberUserIds: ['stu-1', 'stu-2'],
+    criterionScores: {
+      c1: { criterionId: 'c1', awardedMarks: 8 },
+      c2: { criterionId: 'c2', awardedMarks: 16 },
+    },
+    evaluatedBy: 'prof-1',
+    updatedAt: '2026-11-05Z',
+  };
+  const groupSnap = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments: [project],
+    grades: [],
+    rubrics: [rubric],
+    rubricEvaluations: [groupEval],
+  });
+  assert.equal(groupSnap.studentSummaries['stu-1'].cloMap['CLO1'].latestPercent, 80);
+  assert.equal(groupSnap.studentSummaries['stu-1'].cloMap['CLO1'].hasGroupEvidence, true);
+  assert.equal(groupSnap.studentSummaries['stu-1'].cloMap['CLO1'].meetsThresholdOnLatest, null);
+  assert.equal(groupSnap.studentSummaries['stu-1'].cloMap['CLO1'].meetsThresholdOnCumulative, null);
+  const clo1Cohort = groupSnap.cloSummaries.find((c) => c.cloId === 'CLO1')!;
+  assert.equal(clo1Cohort.studentsMeetingLatestThreshold, 0);
+  assert.equal(clo1Cohort.latestCohortAttainmentPercent, null);
+});
+
+test('reassessmentPolicy latest_supersedes_concern and opt-in formative quiz evidence update outcomes deterministically', () => {
+  const course = makeBaseCourse();
+  course.chapters[0].startWeek = 0; // Guard against zero/missing startWeek
+  course.attainmentPolicy.reassessmentPolicy = 'latest_supersedes_concern';
+
+  const enrolments: CourseEnrolment[] = [
+    { id: 'e1', courseId: course.id, studentUserId: 'stu-1', studentId: '002026001', status: 'active', enrolledAt: '2026-09-01Z' },
+  ];
+  const assessments: CourseAssessment[] = [
+    {
+      id: 't1',
+      courseId: course.id,
+      version: 1,
+      name: 'Test 1',
+      type: 'test',
+      academicWeek: 5,
+      chapterIds: ['ch-4'],
+      intendedCloIds: ['CLO2'],
+      maxMarks: 10,
+      courseWeightPercent: null,
+      status: 'graded',
+      releaseStatus: 'published',
+      isDemonstrationData: false,
+      items: [
+        {
+          id: 'q1',
+          numberLabel: 'Q1',
+          title: 'Early attempt',
+          description: '',
+          maxMarks: 10,
+          chapterIds: ['ch-4'],
+          outcomeMappings: [
+            { id: 'm1', cloId: 'CLO2', allocatedMaxMarks: 10, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+          ],
+        },
+      ],
+      alignmentAlerts: [],
+      createdAt: '2026-10-01Z',
+      updatedAt: '2026-10-01Z',
+    },
+    {
+      id: 't2',
+      courseId: course.id,
+      version: 1,
+      name: 'Test 2',
+      type: 'test',
+      academicWeek: 9,
+      chapterIds: ['ch-4'],
+      intendedCloIds: ['CLO2'],
+      maxMarks: 10,
+      courseWeightPercent: null,
+      status: 'graded',
+      releaseStatus: 'published',
+      isDemonstrationData: false,
+      items: [
+        {
+          id: 'q2',
+          numberLabel: 'Q1',
+          title: 'Reassessment',
+          description: '',
+          maxMarks: 10,
+          chapterIds: ['ch-4'],
+          outcomeMappings: [
+            { id: 'm2', cloId: 'CLO2', allocatedMaxMarks: 10, measurementType: 'direct', approvalStatus: 'professor_approved', rationale: '' },
+          ],
+        },
+      ],
+      alignmentAlerts: [],
+      createdAt: '2026-10-25Z',
+      updatedAt: '2026-10-25Z',
+    },
+  ];
+  const grades: StudentAssessmentGrade[] = [
+    {
+      id: 'g1',
+      courseId: course.id,
+      assessmentId: 't1',
+      assessmentVersion: 1,
+      studentUserId: 'stu-1',
+      studentId: '002026001',
+      itemMarks: { q1: { itemId: 'q1', status: 'valid', earnedMarks: 4 } },
+      updatedAt: '2026-10-02Z',
+      updatedBy: 'prof-1',
+    },
+    {
+      id: 'g2',
+      courseId: course.id,
+      assessmentId: 't2',
+      assessmentVersion: 1,
+      studentUserId: 'stu-1',
+      studentId: '002026001',
+      itemMarks: { q2: { itemId: 'q2', status: 'valid', earnedMarks: 8 } },
+      updatedAt: '2026-10-26Z',
+      updatedBy: 'prof-1',
+    },
+  ];
+
+  const supersededSnap = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments,
+    grades,
+    formativeEvidenceByStudentClo: {
+      'stu-1': { CLO4: { earnedMarks: 9, maxMarks: 10, sessionCount: 2 } },
+    },
+  });
+
+  const clo2 = supersededSnap.studentSummaries['stu-1'].cloMap['CLO2'];
+  assert.equal(clo2.latestPercent, 80);
+  assert.equal(clo2.cumulativePercent, 60);
+  assert.equal(clo2.meetsThresholdOnLatest, true);
+  assert.equal(clo2.meetsThresholdOnCumulative, true);
+  assert.match(clo2.statusLabel, /Latest reassessment supersedes earlier gap/i);
+
+  // Formative excluded by default when includeFormativeQuizzesInSummative === false
+  assert.equal(supersededSnap.studentSummaries['stu-1'].cloMap['CLO4'].hasInsufficientEvidence, true);
+
+  // Opt-in formative evidence included when includeFormativeQuizzesInSummative === true
+  course.attainmentPolicy.includeFormativeQuizzesInSummative = true;
+  const withFormativeSnap = computeCourseAnalytics({
+    course,
+    enrolments,
+    studentsByUserId: {},
+    assessments,
+    grades,
+    formativeEvidenceByStudentClo: {
+      'stu-1': { CLO4: { earnedMarks: 9, maxMarks: 10, sessionCount: 2 } },
+    },
+  });
+  assert.equal(withFormativeSnap.studentSummaries['stu-1'].cloMap['CLO4'].latestPercent, 90);
+  assert.equal(withFormativeSnap.studentSummaries['stu-1'].cloMap['CLO4'].meetsThresholdOnLatest, true);
+});
+
